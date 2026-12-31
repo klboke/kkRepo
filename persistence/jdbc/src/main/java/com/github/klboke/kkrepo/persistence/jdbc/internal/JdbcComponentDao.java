@@ -584,8 +584,8 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
   }
 
   @Override
-  public List<String> listCandidateNames(long repositoryId, CleanupFamilyCursor after, String word,
-      boolean namePrefix, int limit) {
+  public List<String> listCandidateNames(long repositoryId, CleanupFamilyCursor after, String namePrefix,
+      List<CandidateWord> words, boolean matchAny, int limit) {
     var sql = new StringBuilder("SELECT name FROM component WHERE repository_id = ?");
     var args = new ArrayList<Object>();
     args.add(repositoryId);
@@ -594,15 +594,23 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
       sql.append(" AND ").append(cursor.sql());
       args.addAll(cursor.arguments());
     }
-    if (namePrefix) {
-      var prefix = componentDialect.caseSensitivePrefix("name", word);
+    if (namePrefix != null) {
+      var prefix = componentDialect.caseSensitivePrefix("name", namePrefix);
       sql.append(" AND ").append(prefix.sql());
       args.addAll(prefix.arguments());
-    } else {
-      // Literal substring of the normalized terms. Missing projections must survive preselection.
-      String terms = jsonColumns.extractText("attributes_json", "keywords");
-      sql.append(" AND COALESCE(POSITION(? IN ").append(terms).append("), 1) > 0");
-      args.add(word);
+    }
+    if (!words.isEmpty()) {
+      // Older rows can have only the flat keywords or neither projection.
+      String flat = "POSITION(? IN " + jsonColumns.extractText("attributes_json", "keywords") + ")";
+      String fields = "POSITION(? IN " + jsonColumns.extractText("attributes_json", "fieldKeywords") + ")";
+      var conditions = new ArrayList<String>();
+      for (var word : words) {
+        boolean qualified = word.qualified() != null;
+        conditions.add("COALESCE(" + (qualified ? fields + ", " : "") + flat + ", 1) > 0");
+        if (qualified) args.add(word.qualified());
+        args.add(word.text());
+      }
+      sql.append(" AND (").append(String.join(matchAny ? " OR " : " AND ", conditions)).append(")");
     }
     // Deduplicate after LIMIT so a dense match can stop at the first index page.
     sql.append(" ORDER BY ").append(String.join(", ", cleanupFamilyOrder)).append(", id LIMIT ?");

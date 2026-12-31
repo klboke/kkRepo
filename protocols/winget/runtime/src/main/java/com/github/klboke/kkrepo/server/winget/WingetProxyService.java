@@ -113,28 +113,34 @@ public class WingetProxyService {
     String negativePath = "winget/" + cacheKey;
     boolean discovery = id.isEmpty();
     if (minutes != 0 && discovery && cache.getString("winget-information", cacheKey).isPresent()) return null;
-    if (!revalidate && minutes != 0 && !discovery && negatives.isNotFoundCached(repo, negativePath)) return null;
     if (minutes != 0 && !discovery) {
       class Lookup {
         WingetAssets.Cached prior;
 
-        ObjectNode hit() {
+        WingetAssets.Cached hit() {
+          // Null means unresolved to the lease manager. A confirmed miss completes
+          // this lookup too, including after another caller filled the per-node cache.
+          if (!revalidate && negatives.isNotFoundCached(repo, negativePath)) {
+            return new WingetAssets.Cached(null, null, 0, 0);
+          }
           prior = assets.cached(repo.id(), id, version, market, cacheKey);
           if (revalidate || prior == null || prior.expiresAt() <= System.currentTimeMillis()) return null;
           metrics.recordProxyCacheEvent(repo, "hit");
-          return prior.data();
+          return prior;
         }
       }
       var lookup = new Lookup();
-      ObjectNode hit = lookup.hit();
-      if (hit != null) return hit;
+      var hit = lookup.hit();
+      if (hit != null) return hit.data();
       return fills.fill(repo.id(), "winget-manifest/" + cacheKey, lookup::hit,
-          lease -> fetchMetadata(repo, revision, id, version, market, path, validate, cacheKey, lookup.prior, lease));
+          lease -> fetchMetadata(repo, revision, id, version, market, path, validate, cacheKey, lookup.prior, lease),
+          result -> result.ttlSeconds() == 0,
+          () -> fetchMetadata(repo, revision, id, version, market, path, validate, cacheKey, null, null)).data();
     }
-    return fetchMetadata(repo, revision, id, version, market, path, validate, cacheKey, null, null);
+    return fetchMetadata(repo, revision, id, version, market, path, validate, cacheKey, null, null).data();
   }
 
-  private ObjectNode fetchMetadata(RepositoryRuntime repo, String revision, String id, String version, String market,
+  private WingetAssets.Cached fetchMetadata(RepositoryRuntime repo, String revision, String id, String version, String market,
       String path, Function<ObjectNode, ObjectNode> validate, String cacheKey, WingetAssets.Cached prior, Lease lease) {
     int minutes = repo.metadataMaxAgeMinutesOrDefault();
     boolean discovery = id.isEmpty();
@@ -173,7 +179,7 @@ public class WingetProxyService {
     }
     if (minutes != 0 && discovery && fresh.ttlSeconds() > 0) {
       cache.putString("winget-information", cacheKey, "ok", Duration.ofSeconds(fresh.ttlSeconds()));
-    } else if (minutes != 0 && !discovery) {
+    } else if (lease != null) {
       if (market != null && data != null && fresh.ttlSeconds() > 0) {
         primeFullManifest(repo, revision, id, version, data);
       }
@@ -182,7 +188,7 @@ public class WingetProxyService {
         negatives.rememberNotFound(repo, negativePath, negativeToken, Duration.ofSeconds(fresh.ttlSeconds()));
       } else negatives.invalidate(repo, negativePath);
     }
-    return data;
+    return fresh;
   }
 
   /** A market-first request may need one unfiltered lookup, only when filling the market cache. */

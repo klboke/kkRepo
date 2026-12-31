@@ -27,6 +27,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.winget.WingetInstaller;
 import com.github.klboke.kkrepo.protocol.winget.WingetResource;
+import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
@@ -187,6 +188,44 @@ class WingetAssetsTest {
   }
 
   @Test
+  void replacingExistingVersionsPersistsSearchFieldsAndOrder() {
+    addVersion();
+    store.replace(hosted, ID, null, document, "alice", null);
+    var firstId = versions.get("1.0").id();
+    var secondId = versions.get("2.0").id();
+    var changed = document.deepCopy();
+    var items = changed.withArray("Versions");
+    items.add(items.remove(0));
+    var locale = (ObjectNode) items.at("/1/DefaultLocale");
+    locale.put("PackageName", "Replacement").putArray("Tags").add("updated");
+    store.replace(hosted, ID, document, changed, "alice", null);
+    verify(components).updateAttributes(eq(firstId), argThat(fields ->
+        fields.get("position").equals(1) && fields.get("packageName").equals("Replacement")
+            && fields.get("keywords").toString().contains("updated")
+            && fields.get("fieldKeywords").toString().contains("|Tag=updated|")
+            && fields.get("projection").toString().contains("Replacement")), any());
+    verify(components).updateAttributes(eq(secondId), argThat(fields -> fields.get("position").equals(0)), any());
+  }
+
+  @Test
+  void fieldSpecificCandidatesAvoidCrossFieldHitsAndKeepOlderRows() {
+    store.replace(hosted, ID, null, document, "alice", null);
+    var row = versions.get("1.0");
+    when(components.listCleanupPage(1, null, Integer.MAX_VALUE)).thenReturn(List.of(row));
+    when(components.listCandidateNames(eq(1L), isNull(), nullable(String.class), anyList(), anyBoolean(), eq(2)))
+        .thenCallRealMethod();
+    var tag = new ComponentDao.CandidateWord("msi", "|Tag=msi|");
+    var installer = new ComponentDao.CandidateWord("msi", "|HasInstallerType=msi|");
+    var both = List.of(tag, installer);
+    assertTrue(components.listCandidateNames(1, null, null, both, false, 2).isEmpty());
+    assertEquals(List.of(key(ID)), components.listCandidateNames(1, null, "vendor.", both, true, 2));
+    row.attributes().remove("fieldKeywords");
+    assertEquals(List.of(key(ID)), components.listCandidateNames(1, null, null, both, false, 2));
+    row.attributes().remove("keywords");
+    assertEquals(List.of(key(ID)), components.listCandidateNames(1, null, null, both, false, 2));
+  }
+
+  @Test
   void familiesKeepEveryVersionAcrossBatchBoundariesAndPreserveDeclaredOrder() {
     assertEquals("fixture", store.sourceIdentifier(hosted));
     when(metadata.currentRepositoryVersion(1)).thenReturn(7L);
@@ -200,19 +239,23 @@ class WingetAssetsTest {
     assertTrue(first.attributes().get("keywords").toString().contains("example"));
     assertFalse(first.attributes().get("projection").toString().contains("InstallerUrl"));
     when(components.listByName(1, key(ID))).thenReturn(List.of(second, first));
-    when(components.listCandidateNames(1, null, "example", false, 2)).thenReturn(List.of(key(ID)));
+    var words = List.of(new ComponentDao.CandidateWord("example", null));
+    when(components.listCandidateNames(1, null, null, words, false, 2)).thenReturn(List.of(key(ID)));
     when(components.listByNames(1, List.of(key(ID)), 2)).thenReturn(List.of(first, second));
-    var filter = new WingetAssets.Filter("metadata:7", "example", false);
+    var terms = new WingetSearch.Candidates(null, List.of(new WingetSearch.Word("example", null)), false);
+    var filter = new WingetAssets.Filter("metadata:7", terms);
     var page = store.scan(1, "", null, false, 1, filter);
     assertEquals(1, page.size());
     assertEquals(2, page.getFirst().data().at("/Summary/Versions").size());
     assertEquals("1.0", page.getFirst().data().at("/Summary/Versions/0/PackageVersion").asText());
     assertEquals(page, store.scan(1, "", null, false, 1, filter));
-    verify(components).listCandidateNames(1, null, "example", false, 2);
+    verify(components).listCandidateNames(1, null, null, words, false, 2);
     verify(components).listByNames(1, List.of(key(ID)), 2);
-    assertTrue(store.scan(1, "", null, false, 1, new WingetAssets.Filter("metadata:7", "absent", false)).isEmpty());
-    assertFalse(store.scan(1, "", null, false, 1, new WingetAssets.Filter("metadata:8", "example", false)).isEmpty());
-    verify(components, times(2)).listCandidateNames(1, null, "example", false, 2);
+    assertTrue(store.scan(1, "", null, false, 1,
+        new WingetAssets.Filter("metadata:7",
+            new WingetSearch.Candidates(null, List.of(new WingetSearch.Word("absent", null)), false))).isEmpty());
+    assertFalse(store.scan(1, "", null, false, 1, new WingetAssets.Filter("metadata:8", terms)).isEmpty());
+    verify(components, times(2)).listCandidateNames(1, null, null, words, false, 2);
     assertFalse(store.scan(1, "", key(ID), true, 1, null).getFirst().data().has("Summary"));
     assertEquals(document, store.document(1, ID, null, false));
     verifyNoInteractions(reads);

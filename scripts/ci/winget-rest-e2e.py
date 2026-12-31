@@ -66,6 +66,14 @@ class Source(BaseHTTPRequestHandler):
             return self.reply({"detail": "private remote diagnostic"}, 500)
         if name == "Absent.Test":
             return self.reply(None, 204)
+        if name == "Burst.Absent":
+            time.sleep(.15)
+            return self.reply(None, 204)
+        if name == "Burst.Private":
+            start = time.monotonic()
+            time.sleep(.15)
+            self.server.private_reads.append((start, time.monotonic()))
+            return self.reply({"Data": manifest(name, publisher=uuid.uuid4().hex)}, ttl=None)
         if name == "Invalid.Test":
             return self.reply({"Data": {"Versions": []}})
         if name == "Refresh.Test" and validator == '"revision-1"':
@@ -116,6 +124,7 @@ class SourceServer(ThreadingHTTPServer):
 def source(port):
     server = SourceServer(("127.0.0.1", port), Source)
     server.events = []
+    server.private_reads = []
     server.searches = []
     Thread(target=server.serve_forever, daemon=True).start()
     return server
@@ -176,6 +185,13 @@ def verify(urls, server):
         keyword = {"Filters": [{"PackageMatchField": "Tag", "RequestMatch": {
             "KeyWord": "100%!_例", "MatchType": "Exact"}}]}
         call(b, "local/manifestSearch", "POST", keyword, 204)
+        edited = manifest()
+        edited["Versions"][0]["DefaultLocale"].update(PackageName="Replacement", Tags=["100%!_例"])
+        call(a, item, "PUT", edited, 201)
+        replacement, = call(b, "local/manifestSearch", "POST", keyword).json()["Data"]
+        assert replacement["PackageName"] == "Replacement"
+        cli = {"PackageMatchField": "Tag", "RequestMatch": {"KeyWord": "cli", "MatchType": "Exact"}}
+        call(b, "local/manifestSearch", "POST", {"Filters": [cli]}, 204)
         extended = manifest()
         extra = manifest(version="2.0")["Versions"][0]
         extra["DefaultLocale"]["Tags"] = ["100%!_例"]
@@ -183,6 +199,16 @@ def verify(urls, server):
         call(a, item, "PUT", extended, 201)
         hit, = call(b, "local/manifestSearch", "POST", keyword).json()["Data"]
         assert [v["PackageVersion"] for v in hit["Versions"]] == ["1.2.3", "2.0"]
+        assert hit["PackageName"] == "Contoso.Tool"
+        # Inclusions may match another version, but all Filters must match the same installer.
+        tag, = keyword["Filters"]
+        publisher = {"PackageMatchField": "Publisher", "RequestMatch": {"KeyWord": "Contoso", "MatchType": "Exact"}}
+        for filters in ([publisher, tag], [tag, publisher]):
+            body = {"Inclusions": [cli], "Filters": filters}
+            assert call(b, "local/manifestSearch", "POST", body).json()["Data"] == [hit]
+        call(b, "local/manifestSearch", "POST", {"Filters": [cli, tag]}, 204)
+        missing = {"PackageMatchField": "Tag", "RequestMatch": {"KeyWord": "absent", "MatchType": "Exact"}}
+        assert call(b, "local/manifestSearch", "POST", {"Inclusions": [missing, tag]}).json()["Data"] == [hit]
         for field, word in [("PackageIdentifier", "contoso."), ("PackageName", "Contoso")]:
             prefix_query = {"Filters": [{"PackageMatchField": field, "RequestMatch": {
                 "KeyWord": word, "MatchType": "StartsWith"}}]}
@@ -253,6 +279,24 @@ def verify(urls, server):
             with ThreadPoolExecutor(16) as pool:
                 list(pool.map(cold, [a, b] * 8))
             assert server.events[before:] == [(origin_path, None)], server.events[before:]
+        for name, code in [("Burst.Absent", 204), ("Burst.Private", 200)]:
+            barrier = Barrier(16)
+
+            def uncached(host):
+                barrier.wait(timeout=10)
+                return call(host, remote + name, auth=None, expected=code)
+
+            before = len(server.events)
+            with ThreadPoolExecutor(16) as pool:
+                replies = list(pool.map(uncached, [a, b] * 8))
+            if code == 204:
+                # Confirmed misses are cached once per replica.
+                assert len(server.events) - before == 2, server.events[before:]
+            else:
+                # Private responses must remain independent and allow overlapping upstream reads.
+                assert len({r.json()["Data"]["Versions"][0]["DefaultLocale"]["Publisher"] for r in replies}) == 16
+                spans = sorted(server.private_reads)
+                assert any(right[0] < left[1] for left, right in zip(spans, spans[1:])), spans
         limited = call(a, "remote/manifestSearch", "POST", {"FetchAllManifests": True, "MaximumResults": 1}).json()
         assert len(limited["Data"]) == 1 and "ContinuationToken" not in limited
         assert "MaximumResults" not in json.loads(server.searches[-1][1])

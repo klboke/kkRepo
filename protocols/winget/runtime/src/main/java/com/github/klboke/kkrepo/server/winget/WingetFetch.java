@@ -14,16 +14,22 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.springframework.stereotype.Component;
 
-/** Coalesce positive cache fills. No database transaction spans a network fetch or retry delay. */
+/** Coalesce cache fills. No database transaction spans a network fetch or retry delay. */
 @Component
 final class WingetFetch {
   private final ProxyFetchLeaseDao leases;
   private record Key(long repository, String fetch) {}
-  private final LocalCache<Key, CountDownLatch> pending = LocalCacheFactory.standard()
-      .<Key, CountDownLatch>builder("winget-pending-fetches")
+  private static final class Pending {
+    final CountDownLatch done = new CountDownLatch(1);
+    boolean uncacheable;
+  }
+
+  private final LocalCache<Key, Pending> pending = LocalCacheFactory.standard()
+      .<Key, Pending>builder("winget-pending-fetches")
       .maximumSize(1024).expireAfterWrite(Duration.ofSeconds(30)).build();
 
   WingetFetch(ProxyFetchLeaseDao leases) {
@@ -31,26 +37,38 @@ final class WingetFetch {
   }
 
   <T> T fill(long repository, String key, Supplier<T> hit, Function<Lease, T> fetch) {
+    return fill(repository, key, hit, fetch, ignored -> false, null);
+  }
+
+  <T> T fill(long repository, String key, Supplier<T> hit, Function<Lease, T> fetch,
+      Predicate<T> uncacheable, Supplier<T> independent) {
     // One waiter per node polls the durable lease. Never share a response stream or an
     // uncacheable result. Eviction, failure or delay falls back to database arbitration.
     var id = new Key(repository, key);
-    var done = new CountDownLatch(1);
-    var active = pending.asMap().putIfAbsent(id, done);
+    var attempt = new Pending();
+    var active = pending.asMap().putIfAbsent(id, attempt);
     if (active != null) {
+      boolean finished;
       try {
-        active.await(30, TimeUnit.SECONDS);
+        finished = active.done.await(30, TimeUnit.SECONDS);
       } catch (InterruptedException interrupted) {
         Thread.currentThread().interrupt();
         throw new Failure(503, "Interrupted WinGet cache fill");
       }
       var current = hit.get();
-      return current != null ? current : coordinated(repository, key, hit, fetch);
+      if (current != null) return current;
+      // A no-store response cannot satisfy waiters. Only share that decision with the
+      // callers already waiting here, and let each read its own response without publishing.
+      if (finished && active.uncacheable && independent != null) return independent.get();
+      return coordinated(repository, key, hit, fetch);
     }
     try {
-      return coordinated(repository, key, hit, fetch);
+      T result = coordinated(repository, key, hit, fetch);
+      attempt.uncacheable = uncacheable.test(result);
+      return result;
     } finally {
-      pending.asMap().remove(id, done);
-      done.countDown();
+      pending.asMap().remove(id, attempt);
+      attempt.done.countDown();
     }
   }
 

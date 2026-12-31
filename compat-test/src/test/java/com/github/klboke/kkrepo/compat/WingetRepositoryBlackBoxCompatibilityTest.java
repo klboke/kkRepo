@@ -57,6 +57,17 @@ class WingetRepositoryBlackBoxCompatibilityTest {
     assertEquals(1, versions.size());
     assertEquals("1.2.3", versions.get(0).required("PackageVersion").asText());
     assertFalse(versions.get(0).required("Installers").isEmpty());
+    var body = JSON.createObjectNode();
+    var filters = body.putArray("Filters");
+    filters.addObject().put("PackageMatchField", "PackageIdentifier").putObject("RequestMatch")
+        .put("KeyWord", "Contoso.").put("MatchType", "StartsWith");
+    filters.addObject().put("PackageMatchField", "PackageName").putObject("RequestMatch")
+        .put("KeyWord", versions.get(0).at("/DefaultLocale/PackageName").asText()).put("MatchType", "Exact");
+    for (int i = 0; i < 2; i++) {
+      var matches = request(base, "/manifestSearch", body.toString(), null, 200).required("Data");
+      assertTrue(matches.valueStream().anyMatch(item -> item.path("PackageIdentifier").asText().equals("Contoso.Tool")));
+      filters.add(filters.remove(0));
+    }
     var complete = request(base, "/packageManifests/Contoso.Tool?Version=1.2.3", null, null, 200)
         .at("/Data/Versions/0/Installers");
     // Exercise both a market-first lookup and a repeat after reading the complete version.

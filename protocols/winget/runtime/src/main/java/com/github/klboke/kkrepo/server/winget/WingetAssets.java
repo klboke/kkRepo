@@ -58,7 +58,7 @@ public class WingetAssets {
 
   // Share the bounded component projection, never grants or mutable response trees. A durable
   // revision change retires both positive and empty candidate pages on all replicas.
-  record Filter(String revision, String word, boolean namePrefix) {}
+  record Filter(String revision, WingetSearch.Candidates terms) {}
   private record Candidates(long repository, String after, Filter filter, int limit) {}
   private final LocalCache<Candidates, List<ComponentRecord>> candidates = LocalCacheFactory.standard()
       .<Candidates, List<ComponentRecord>>builder("winget-search-candidates")
@@ -67,6 +67,10 @@ public class WingetAssets {
 
   private static int candidateWeight(Candidates key, List<ComponentRecord> rows) {
     long size = 2048; // Include the query key even on a miss.
+    for (var word : key.filter().terms().words()) {
+      size += 128L + 2L * word.text().length();
+      if (word.qualified() != null) size += 2L * word.qualified().length();
+    }
     for (var row : rows) {
       size += 1024;
       for (var value : row.attributes().values()) if (value instanceof String s) size += 2L * s.length();
@@ -128,7 +132,7 @@ public class WingetAssets {
   }
 
   private byte[] put(RepositoryRuntime repo, String id, ObjectNode doc, String version, int position,
-      String file, String actor, String ip, Map<String, ?> verification) {
+      String file, String actor, String ip, Map<String, ?> verification, ComponentRecord existing) {
     var fields = new LinkedHashMap<String, Object>();
     fields.put("identifier", id);
     fields.put("position", position);
@@ -137,10 +141,14 @@ public class WingetAssets {
       var summary = projection.get("Summary");
       fields.put("publisher", summary.get("Publisher").asText());
       fields.put("packageName", summary.get("PackageName").asText());
-      fields.put("keywords", String.join(" ", WingetSearch.terms(projection).values().stream()
+      var terms = WingetSearch.terms(projection);
+      fields.put("keywords", String.join(" ", terms.values().stream()
           .flatMap(java.util.Collection::stream).distinct().sorted().toList()));
       // Keep searchable fields only. Installer URLs, licenses and localized documents live in the blob.
-      if (repo.isHosted()) fields.put("projection", projection.toString());
+      if (repo.isHosted()) {
+        fields.put("fieldKeywords", WingetSearch.fieldKeywords(terms));
+        fields.put("projection", projection.toString());
+      }
     }
     String name = key(id);
     var component = new ComponentRecord(null, repo.id(), repo.format(), null, name, version, KIND,
@@ -148,6 +156,11 @@ public class WingetAssets {
     byte[] content = bytes(doc);
     files.putInternalWithComponent(repo, path(id, version, file), new ByteArrayInputStream(content),
         "application/json", verification, actor, ip, component);
+    // The shared upsert only touches last_updated_at on an existing coordinate.
+    // Commit Hosted search fields and version order in the same transaction as the manifest.
+    if (existing != null && !fields.equals(existing.attributes())) {
+      components.updateAttributes(existing.id(), fields, component.lastUpdatedAt());
+    }
     return content;
   }
 
@@ -169,13 +182,14 @@ public class WingetAssets {
         var prior = remaining.remove(value);
         if (!doc.equals(prior) || previous == null
             || !value.equals(previous.at("/Versions/" + position + "/PackageVersion").asText())) {
-          reconcileHosted(repo, id, value, prior, doc, actor, ip);
-          put(repo, id, doc, value, position, "manifest.json", actor, ip, Map.of());
+          var existing = components.findByNameAndVersion(repo.id(), key(id), value).orElse(null);
+          if (existing != null) reconcileHosted(repo, existing, prior, doc, actor, ip);
+          put(repo, id, doc, value, position, "manifest.json", actor, ip, Map.of(), existing);
         }
         position++;
       }
       if (position == 0 && remaining.remove(null) == null) {
-        put(repo, id, next, null, 0, "manifest.json", actor, ip, Map.of());
+        put(repo, id, next, null, 0, "manifest.json", actor, ip, Map.of(), null);
       }
     }
     remaining.keySet().forEach(version -> {
@@ -252,10 +266,8 @@ public class WingetAssets {
   }
 
   /** The repository lock covers both rebinding and retirement. Never reuse bytes across versions. */
-  private void reconcileHosted(RepositoryRuntime repo, String id, String version, ObjectNode prior,
+  private void reconcileHosted(RepositoryRuntime repo, ComponentRecord component, ObjectNode prior,
       ObjectNode next, String actor, String ip) {
-    var component = components.findByNameAndVersion(repo.id(), key(id), version).orElse(null);
-    if (component == null) return;
     var rows = assets.listAssetsByComponent(component.id()).stream()
         .filter(row -> WingetInstaller.filename(row.name())).toList();
     if (rows.isEmpty()) return;
@@ -427,7 +439,10 @@ public class WingetAssets {
       batch = components.listCleanupPage(repo, cursor, limit + 1);
     } else {
       batch = candidates.get(new Candidates(repo, after, filter, limit), ignored -> {
-        var names = components.listCandidateNames(repo, cursor, filter.word(), filter.namePrefix(), limit + 1);
+        var terms = filter.terms();
+        var words = terms.words().stream()
+            .map(word -> new ComponentDao.CandidateWord(word.text(), word.qualified())).toList();
+        var names = components.listCandidateNames(repo, cursor, terms.namePrefix(), words, terms.matchAny(), limit + 1);
         return names.isEmpty() ? List.of() : List.copyOf(components.listByNames(repo, names, limit + 1));
       });
     }
@@ -508,7 +523,7 @@ public class WingetAssets {
         retained.add(path);
         if (market == null && !old.isEmpty()) prune(repo, path, single(canonical, part));
         byte[] content = put(repo, canonical, single(canonical, part), value, position, file(market), "proxy", null,
-            Map.of(NexusLikeCacheInfo.ATTR_CACHE, verified));
+            Map.of(NexusLikeCacheInfo.ATTR_CACHE, verified), null);
         var row = assets.findAssetByPath(repo.id(), path).orElseThrow();
         var attributes = new LinkedHashMap<>(row.attributes());
         attributes.put("generation", generation);

@@ -6,11 +6,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
-import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /** Compile the Microsoft search tree once per request. The physical scan may overselect, never underselect. */
 public final class WingetSearch {
@@ -45,20 +47,29 @@ public final class WingetSearch {
     return any.size() == 1 ? any.getFirst().exactId() : null;
   }
 
-  private Match requiredMatch() {
-    for (var match : all) if (match.idPrefix()) return match;
-    return !all.isEmpty() ? all.getFirst() : any.size() == 1 ? any.getFirst() : null;
+  public record Word(String text, String qualified) {}
+  public record Candidates(String namePrefix, List<Word> words, boolean matchAny) {}
+
+  /** Filters share an installer. Query/Inclusions may match a different version of that package. */
+  public Candidates candidates() {
+    var matches = all.isEmpty() ? any : all;
+    if (matches.isEmpty()) return null;
+    boolean disjunction = all.isEmpty() && matches.size() > 1;
+    var prefix = disjunction ? null : matches.stream().filter(Match::idPrefix)
+        .max(Comparator.comparingInt(m -> m.word.length())).orElse(null);
+    // Canonicalize the cache key and test longer terms first for conjunctions.
+    var words = matches.stream().filter(m -> m != prefix).map(Match::candidate).distinct()
+        .sorted(Comparator.<Word>comparingInt(w -> w.text.length()).reversed().thenComparing(Word::text)
+            .thenComparing(Word::qualified, Comparator.nullsFirst(Comparator.naturalOrder())))
+        .toList();
+    return new Candidates(prefix == null ? null : prefix.word, words, disjunction);
   }
 
-  public boolean requiredIdPrefix() {
-    var match = requiredMatch();
-    return match != null && match.idPrefix();
-  }
-
-  /** Only mandatory text can skip a whole component family before its JSON projections are decoded. */
-  public String requiredWord() {
-    Match match = requiredMatch();
-    return match == null ? null : key(match.word);
+  /** Delimiter characters in values can only add candidates. The final predicate checks the JSON. */
+  public static String fieldKeywords(Map<String, Set<String>> terms) {
+    return terms.entrySet().stream()
+        .flatMap(entry -> entry.getValue().stream().map(value -> entry.getKey() + "=" + value))
+        .sorted().collect(Collectors.joining("|", "|", "|"));
   }
 
   public static Map<String, Set<String>> terms(ObjectNode index) {
@@ -106,6 +117,12 @@ public final class WingetSearch {
   }
 
   private record Match(String field, String mode, String word) {
+    Word candidate() {
+      var text = key(word);
+      if (field == null || mode.equals("Substring")) return new Word(text, null);
+      return new Word(text, "|" + field + "=" + text + (mode.equals("StartsWith") ? "" : "|"));
+    }
+
     boolean idPrefix() {
       return "PackageIdentifier".equals(field) && "StartsWith".equals(mode);
     }

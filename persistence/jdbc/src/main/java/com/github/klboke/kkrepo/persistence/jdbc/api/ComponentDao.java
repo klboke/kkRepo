@@ -119,12 +119,23 @@ public interface ComponentDao {
 
   List<ComponentRecord> listByName(long repositoryId, String name);
 
+  /** A qualified literal can narrow the scan when the component has field-specific keywords. */
+  record CandidateWord(String text, String qualified) {
+    boolean matches(ComponentRecord row) {
+      if (qualified != null && row.attributes().get("fieldKeywords") instanceof String fields) {
+        return fields.contains(qualified);
+      }
+      return !(row.attributes().get("keywords") instanceof String keywords) || keywords.contains(text);
+    }
+  }
+
   /** Candidate names only. A match in one version can require returning the entire family. */
-  default List<String> listCandidateNames(long repositoryId, CleanupFamilyCursor after, String word,
-      boolean namePrefix, int limit) {
+  default List<String> listCandidateNames(long repositoryId, CleanupFamilyCursor after, String namePrefix,
+      List<CandidateWord> words, boolean matchAny, int limit) {
     return listCleanupPage(repositoryId, after, Integer.MAX_VALUE).stream()
-        .filter(row -> namePrefix ? row.name().startsWith(word)
-            : !(row.attributes().get("keywords") instanceof String text) || text.contains(word))
+        .filter(row -> namePrefix == null || row.name().startsWith(namePrefix))
+        .filter(row -> words.isEmpty() || (matchAny ? words.stream().anyMatch(word -> word.matches(row))
+            : words.stream().allMatch(word -> word.matches(row))))
         .limit(limit).map(ComponentRecord::name).distinct().toList();
   }
 

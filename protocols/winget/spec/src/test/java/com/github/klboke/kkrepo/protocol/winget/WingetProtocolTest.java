@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.github.klboke.kkrepo.protocol.winget.WingetSearch.Word;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Set;
@@ -135,8 +136,8 @@ class WingetProtocolTest {
     body.putObject("Query").put("KeyWord", "absent").put("MatchType", "Substring");
     body.putArray("Inclusions").add(condition("PackageIdentifier", "CaseInsensitive", "contoso.tool"));
     var or = new WingetSearch(body);
-    assertNull(or.requiredWord());
-    assertFalse(or.requiredIdPrefix());
+    assertEquals(new WingetSearch.Candidates(null, List.of(
+        new Word("contoso.tool", "|PackageIdentifier=contoso.tool|"), new Word("absent", null)), true), or.candidates());
     assertNull(or.exactId());
     assertTrue(or.matches(projection));
     var filters = body.putArray("Filters");
@@ -149,11 +150,35 @@ class WingetProtocolTest {
     assertFalse(new WingetSearch(body).matches(projection));
     var index = WingetSearch.terms(projection);
     assertEquals(Set.of("abc", "def"), index.get("ProductCode"));
+    var fields = WingetSearch.fieldKeywords(index);
+    assertTrue(fields.contains("|ProductCode=def|"));
+    assertTrue(fields.contains("|HasInstallerType=ms"));
+    assertFalse(fields.contains("|Tag=def|"));
     var summary = WingetSearch.summary(projection.get("Summary"));
     assertEquals("U", summary.at("/Versions/0/UpgradeCodes/0").asText());
     assertEquals("2.0", summary.at("/Versions/0/AppsAndFeaturesEntryVersions/0").asText());
     assertFalse(summary.toString().contains("InstallerUrl"));
     assertEquals(summary, WingetManifest.merge(summary, summary.deepCopy()));
+  }
+
+  @Test
+  void candidateTermsIgnoreFilterOrderAndKeepTheUnionSeparate() {
+    var body = object().put("FetchAllManifests", true);
+    assertNull(new WingetSearch(body).candidates());
+    var publisher = condition("Publisher", "Exact", "Contoso");
+    var tag = condition("Tag", "Exact", "missing-tag");
+    body.putObject("Query").put("KeyWord", "another-version").put("MatchType", "Substring");
+    body.putArray("Filters").add(publisher).add(tag);
+    var expected = new WingetSearch.Candidates(null, List.of(
+        new Word("missing-tag", "|Tag=missing-tag|"), new Word("contoso", "|Publisher=contoso|")), false);
+    assertEquals(expected, new WingetSearch(body).candidates());
+    body.putArray("Filters").add(tag).add(publisher).add(tag);
+    assertEquals(expected, new WingetSearch(body).candidates());
+    body.remove("Filters");
+    body.putArray("Inclusions").add(condition("PackageIdentifier", "StartsWith", "Other."));
+    assertEquals(new WingetSearch.Candidates(null, List.of(
+        new Word("another-version", null), new Word("other.", "|PackageIdentifier=other.")), true),
+        new WingetSearch(body).candidates());
   }
 
   @Test
@@ -163,10 +188,10 @@ class WingetProtocolTest {
     filters.add(condition("PackageIdentifier", "Exact", "Contoso.Tool"));
     assertEquals("contoso.tool", new WingetSearch(body).exactId());
     filters.set(0, condition("PackageName", "Substring", "a%!_"));
-    assertEquals("a%!_", new WingetSearch(body).requiredWord());
+    assertEquals(List.of(new Word("a%!_", null)), new WingetSearch(body).candidates().words());
     filters.add(condition("PackageIdentifier", "StartsWith", "Contoso."));
-    assertTrue(new WingetSearch(body).requiredIdPrefix());
-    assertEquals("contoso.", new WingetSearch(body).requiredWord());
+    assertEquals(new WingetSearch.Candidates("contoso.", List.of(new Word("a%!_", null)), false),
+        new WingetSearch(body).candidates());
     for (String mode : List.of("Fuzzy", "FuzzySubstring", "Wildcard")) {
       filters.set(0, condition("Command", mode, "run"));
       assertThrows(Failure.class, () -> new WingetSearch(body));
@@ -249,8 +274,8 @@ class WingetProtocolTest {
     var body = object();
     var filters = body.putArray("Filters");
     filters.add(condition("PackageName", "StartsWith", "Tool_"));
-    assertEquals("tool_", new WingetSearch(body).requiredWord());
+    assertEquals(List.of(new Word("tool_", "|PackageName=tool_")), new WingetSearch(body).candidates().words());
     filters.set(0, condition("PackageName", "CaseInsensitive", "Tool_"));
-    assertEquals("tool_", new WingetSearch(body).requiredWord());
+    assertEquals(List.of(new Word("tool_", "|PackageName=tool_|")), new WingetSearch(body).candidates().words());
   }
 }

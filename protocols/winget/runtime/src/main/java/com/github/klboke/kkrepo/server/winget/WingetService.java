@@ -410,8 +410,8 @@ public class WingetService {
       this.after = after;
       this.search = search;
       exact = search == null ? null : search.exactId();
-      filter = !repo.isHosted() || search == null || exact != null || search.requiredWord() == null
-          ? null : new WingetAssets.Filter(generation, search.requiredWord(), search.requiredIdPrefix());
+      var terms = repo.isHosted() && search != null && exact == null ? search.candidates() : null;
+      filter = terms == null ? null : new WingetAssets.Filter(generation, terms);
       if (repo.isProxy()) {
         rows = remote.members().get(repo.id()).tailMap(after, false).values().iterator();
         exhausted = true;

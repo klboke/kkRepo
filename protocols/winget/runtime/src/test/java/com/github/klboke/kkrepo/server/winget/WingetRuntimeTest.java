@@ -576,6 +576,17 @@ class WingetRuntimeTest {
   }
 
   @Test
+  void confirmedMissDuringLeaseAcquisitionStopsTheLoader() {
+    var negative = mock(ProxyNegativeCache.class);
+    var service = new WingetProxyService(http, dao, mock(SharedCache.class), negative, mock(KkRepoMetrics.class), fills());
+    when(negative.isNotFoundCached(eq(remote), anyString())).thenReturn(false, true);
+    assertNull(service.manifest(remote, "4", "Absent.Test", null, null));
+    verify(negative, times(2)).isNotFoundCached(eq(remote), anyString());
+    verify(dao, times(1)).cached(eq(2L), eq("Absent.Test"), isNull(), isNull(), anyString());
+    verifyNoInteractions(http);
+  }
+
+  @Test
   void waitersReadCommittedResultsAndOnlyTheLeaseOwnerFetches() {
     var leases = mock(ProxyFetchLeaseDao.class);
     var fill = new WingetFetch(leases);
