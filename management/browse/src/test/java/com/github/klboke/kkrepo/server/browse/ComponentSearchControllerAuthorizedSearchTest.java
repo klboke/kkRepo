@@ -658,6 +658,13 @@ class ComponentSearchControllerAuthorizedSearchTest {
     private final List<String> keywords = new ArrayList<>();
     private final List<ComponentSearchFilter> filters = new ArrayList<>();
 
+    private Map<Long, Map<String, Object>> attributes = Map.of();
+
+    @Override
+    public Map<Long, Map<String, Object>> findAttributesByIds(List<Long> ids) {
+      return attributes;
+    }
+
     private StubComponentDao(List<ComponentSearchRow> rows) {
       this.rows = rows.stream()
           .sorted(Comparator
@@ -791,5 +798,28 @@ class ComponentSearchControllerAuthorizedSearchTest {
       ComponentSearchCursor after,
       int limit,
       Long lastReturnedId) {
+  }
+
+  @Test
+  void wingetCoordinatesUseTheIndexKeyAndLinkToTheOriginalVersionDirectory() {
+    var repo = new RepositoryRecord(10L, "apps", RepositoryFormat.WINGET, RepositoryType.HOSTED,
+        "winget-hosted", true, 1L, null, null, null, null, "ALLOW", true, Map.of());
+    var row = new ComponentSearchRow(1L, 10L, "apps", RepositoryFormat.WINGET, null, "vendor.app",
+        "1.2", "winget", Instant.EPOCH, "Vendor.App/1.2/manifest.json");
+    var components = new StubComponentDao(List.of(row));
+    components.attributes = Map.of(1L, Map.of("identifier", "Vendor.App", "publisher", "Vendor",
+        "packageName", "App", "projection", "private index fields"));
+    var controller = controller(components, new StubAssetDao(Map.of()),
+        new RecordingSecurityService(Map.of("apps", RepositoryAccessMode.FULL), permission -> false),
+        catalog(List.of(repo), Map.of()));
+
+    var result = controller.search(null, "winget", 10, null, null, null, null, null,
+        "apps", null, "VENDOR.App", "1.2", null, request());
+    assertEquals("vendor.app", components.filters.getFirst().name().value());
+    var item = result.items().getFirst();
+    assertEquals("Vendor.App", item.name());
+    assertEquals("Vendor.App/1.2", item.browsePath());
+    assertEquals(Map.of("identifier", "Vendor.App", "publisher", "Vendor", "packageName", "App"), item.details());
+    assertEquals(item, controller.search("vendor", "winget", 10, request()).items().getFirst());
   }
 }

@@ -681,6 +681,17 @@ install.packages("acmepkg", repos = getOption("repos")["KKRepo"], type = "source
 Hosted/group 仅支持 source；上游 `.zip`、`.tgz` 或 `PACKAGES.rds` 需要直连 proxy。详见
 [R / CRAN 仓库使用指南](repository-guides/r-cran.md)。
 
+## WinGet
+
+使用允许匿名读取的 HTTPS 仓库。发布和安装包缓存配置见 [WinGet 仓库使用指南](repository-guides/winget.md)。
+
+```powershell
+winget source add --name kk-winget --arg https://repo.example.com/repository/winget-group --type Microsoft.Rest
+winget search --source kk-winget Contoso
+winget show --source kk-winget --id Contoso.Tool --exact --versions
+winget download --source kk-winget --id Contoso.Tool --exact --version 1.2.3
+```
+
 ## Hugging Face Models
 
 创建 Models-only `huggingface-proxy`，再把 Hub 客户端指向仓库根路径：

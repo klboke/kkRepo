@@ -5,6 +5,12 @@ import { closeUserMenu, openUserMenu, scheduleCloseUserMenu, toggleUserMenu } fr
 import { bootstrap } from "../shell/start.js";
 
 export function bindAccountEvents() {
+  const domain = document.getElementById("my-token-domain");
+  const showTokenHelp = () => {
+    document.getElementById("my-token-generic-note").hidden = domain.value !== "GenericToken";
+  };
+  domain.addEventListener("change", showTokenHelp);
+  showTokenHelp();
   document.getElementById("my-token-form").addEventListener("submit", createCurrentApiKey);
 
   document.getElementById("my-token-display-name").addEventListener("input", (event) => {

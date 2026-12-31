@@ -14,7 +14,7 @@ import threading
 import unittest
 
 SCRIPTS = Path(__file__).resolve().parent
-EXPECTED = "raw maven npm pypi go helm cargo pub composer nuget rubygems yum apt alpine r conda conan gitlfs terraform swift ansible docker-oci ohpm".split()
+EXPECTED = "raw maven npm pypi go helm cargo pub composer nuget rubygems yum apt alpine r conda conan gitlfs terraform swift ansible docker-oci ohpm winget".split()
 
 
 def load(name):
@@ -385,7 +385,18 @@ fi
                             "tryRun": {"run": {"state": "SUCCEEDED", "matchedSubjects": 1}},
                             "executeRun": {"run": {"state": "SUCCEEDED", "deletedSubjects": 1, "failedSubjects": 0}},
                         }))
-        self.assertIn("Verified 92", verifier.verify(self.root))
+        for database in ("mysql", "postgresql"):
+            folder = self.root / f"full-jvm-client-live-compat-{database}-winget-windows-logs"
+            folder.mkdir()
+            receipt = folder / "winget-result.json"
+            receipt.write_text(json.dumps({"database": database, "client": "v1.10", "sha256": "a" * 64,
+                                          "installed": True, "uninstalled": True, "seconds": 2}))
+        self.assertIn("Verified 98", verifier.verify(self.root))
+        valid = receipt.read_text()
+        receipt.write_text(valid.replace('"installed": true', '"installed": false'))
+        with self.assertRaisesRegex(ValueError, "WinGet"):
+            verifier.verify(self.root)
+        receipt.write_text(valid)
         ohpm = self.root / "full-native-client-live-compat-postgresql-core-logs" / "client-e2e" / "cleanup-ohpm.json"
         complete = ohpm.read_text()
         for login in ("false", "true"):

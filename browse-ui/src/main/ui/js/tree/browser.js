@@ -196,7 +196,7 @@ function buildTreeNode(entry) {
 
   const icon = document.createElement("span");
   icon.className = "tree-icon-wrap";
-  icon.innerHTML = entry.leaf ? iconForFile(entry.name) : iconForDir(entry.name);
+  icon.innerHTML = entry.leaf ? iconForFile(entry.name) : iconForDir(entry.name, entry.path);
   row.appendChild(icon);
 
   const label = document.createElement("button");

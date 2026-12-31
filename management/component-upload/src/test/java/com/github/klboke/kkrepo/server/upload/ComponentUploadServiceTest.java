@@ -1288,4 +1288,31 @@ class ComponentUploadServiceTest {
       throw new AssertionError(impossible);
     }
   }
+
+  @Test
+  void wingetDelegatesOneManifestWithAllInstallersAndRejectsUnexpectedParts() throws Exception {
+    var runtime = runtime("apps", RepositoryFormat.WINGET);
+    var service = service(runtime, null, null);
+    var hosted = mock(com.github.klboke.kkrepo.server.winget.WingetHostedService.class);
+    service.setWingetHosted(hosted);
+    assertEquals("winget", service.definition("winget").format());
+    var parts = files("winget.installer", "app.msi");
+    parts.add("winget.installer", new MockMultipartFile("winget.installer", new byte[] { 2 }));
+    assertThrows(UploadValidationException.class, () -> service.upload("apps", Map.of(), parts, PUBLISHER, "ip"));
+    var json = "{}".getBytes(StandardCharsets.UTF_8);
+    parts.add("winget.asset", new MockMultipartFile("winget.asset", "manifest.json", "application/json", json));
+    var paths = List.of("Vendor.App/1.0/manifest.json", "Vendor.App/1.0/app.msi");
+    when(hosted.upload(runtime, com.github.klboke.kkrepo.protocol.winget.WingetProtocol.parse(json),
+        parts.get("winget.installer"), PUBLISHER, "ip")).thenReturn(paths);
+    assertEquals(paths, service.upload("apps", Map.of(), parts, PUBLISHER, "ip").paths());
+    parts.add("winget.extra", parts.getFirst("winget.installer"));
+    assertThrows(UploadValidationException.class, () -> service.upload("apps", Map.of(), parts, PUBLISHER, "ip"));
+    parts.remove("winget.extra");
+    parts.add("winget.asset", parts.getFirst("winget.asset"));
+    assertThrows(UploadValidationException.class, () -> service.upload("apps", Map.of(), parts, PUBLISHER, "ip"));
+    var failed = new ComponentUploadErrorAdvice().wingetFailure(
+        new com.github.klboke.kkrepo.protocol.winget.WingetProtocol.Failure(409, "Already published"));
+    assertEquals(409, failed.getStatusCode().value());
+    assertTrue(failed.getBody().containsValue("Already published"));
+  }
 }

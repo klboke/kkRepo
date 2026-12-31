@@ -86,6 +86,14 @@ public class ProxyNegativeCache {
   }
 
   /** A denied HEAD need not imply that GET is denied. Refusals never change repository health. */
+  /** Cap a confirmed miss by both the repository policy and the HTTP response freshness. */
+  public void rememberNotFound(RepositoryRuntime runtime, String path, String tokenBeforeFetch, Duration upperBound) {
+    Duration policy = Duration.ofMinutes(effectiveTtlMinutes(runtime));
+    if (upperBound.isPositive() && policy.isPositive()) {
+      remember(runtime, path, tokenBeforeFetch, NOT_FOUND, policy.compareTo(upperBound) < 0 ? policy : upperBound);
+    }
+  }
+
   public void rememberRefused(RepositoryRuntime runtime, String path, String tokenBeforeFetch,
       boolean headOnly, String retryAfter, Instant now) {
     Duration delay = refusalDelay(retryAfter, now);
@@ -132,6 +140,11 @@ public class ProxyNegativeCache {
 
   private String currentToken(RepositoryRuntime runtime) {
     return tokens == null ? "0" : tokens.currentContentToken(runtime.id());
+  }
+
+  /** Shared policy for formats that persist confirmed misses with their metadata. */
+  public long effectiveTtlMinutes(RepositoryRuntime runtime) {
+    return enabled ? Math.max(0, ttlMinutes(runtime)) : 0;
   }
 
   private long ttlMinutes(RepositoryRuntime runtime) {

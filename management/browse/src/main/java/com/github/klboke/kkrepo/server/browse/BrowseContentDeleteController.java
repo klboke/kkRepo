@@ -245,6 +245,7 @@ public class BrowseContentDeleteController {
   public int deleteAsset(String repository, long assetId, String path, String actorId) {
     RepositoryRecord target = repositoryByName(repository);
     return transactionRetry.executeIfNoTransaction("asset-delete-by-id", () -> {
+      lockWingetRepository(target);
       // Uploads lock the snapshot family before the asset. Use the same order.
       assetDao.prepareWrite(target.id(), target.format(), path);
       return assetDao.findAssetByIdForUpdate(assetId)
@@ -262,6 +263,7 @@ public class BrowseContentDeleteController {
       String path,
       String actorId) {
     RepositoryRecord target = repositoryByName(repository);
+    lockWingetRepository(target);
     if ("COMPONENT".equals(subjectKind)) {
       ComponentRecord component = componentDao.findById(subjectId)
           .filter(row -> row.repositoryId() == target.id())
@@ -435,6 +437,7 @@ public class BrowseContentDeleteController {
     }
     RepositoryRecord target = resolveTargetRepository(
         requested, storagePath, resolvedSourceRepository);
+    lockWingetRepository(target);
     if (target.format() == RepositoryFormat.OHPM) {
       if (target.type() != RepositoryType.HOSTED) {
         throw new ResponseStatusException(HttpStatus.METHOD_NOT_ALLOWED,
@@ -712,6 +715,14 @@ public class BrowseContentDeleteController {
       String storagePath,
       List<AssetRecord> assets,
       Set<Long> extraComponentIds) {
+    if (target.format() == RepositoryFormat.WINGET && assets.size() == 1) {
+      var asset = assets.getFirst();
+      // The complete manifest owns the version's installers and search projection.
+      // A market-specific proxy response or an individual installer is independent.
+      if ("manifest.json".equals(asset.name()) && asset.componentId() != null) {
+        assets = assetDao.listAssetsByComponent(asset.componentId());
+      }
+    }
     Set<Long> componentIds = assets.stream()
         .map(AssetRecord::componentId)
         .filter(id -> id != null)
@@ -811,6 +822,14 @@ public class BrowseContentDeleteController {
   private RepositoryRecord repositoryByName(String name) {
     return repositoryDao.findByName(name)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Repository not found: " + name));
+  }
+
+  private void lockWingetRepository(RepositoryRecord target) {
+    if (target.format() == RepositoryFormat.WINGET) {
+      // Same lock order as hosted publication and proxy cache replacement.
+      repositoryDao.lockByName(target.name()).filter(row -> row.id().equals(target.id()))
+          .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Repository changed"));
+    }
   }
 
   private List<RepositoryRecord> repositorySources(RepositoryRecord repository) {

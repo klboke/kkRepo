@@ -104,6 +104,7 @@ point remain at the root.
 | `protocols/r/spec` | R repository paths, package metadata and version ordering |
 | `protocols/conan/spec` | Conan package coordinates, paths and manifests |
 | `protocols/gitlfs/spec` | Git LFS protocol and request paths |
+| `protocols/winget/spec` | WinGet REST contract, manifest validation and search predicates |
 | `protocols/huggingface/spec` | Hugging Face model paths and metadata |
 | `protocols/docker/spec` | Docker Registry V2 / OCI path, digest, manifest, media type, and error helpers |
 | `protocols/nuget/spec` | NuGet path helpers |
@@ -118,6 +119,7 @@ point remain at the root.
 | `protocols/nuget/runtime`, `protocols/rubygems/runtime`, `protocols/huggingface/runtime` | Format services and their HTTP handlers |
 | `protocols/yum/runtime`, `protocols/ohpm/runtime` | Yum metadata and OHPM registry operations, including their HTTP handlers |
 | `protocols/gitlfs/runtime` | Git LFS hosted service, access checks and handler |
+| `protocols/winget/runtime` | WinGet publishing, proxy, groups, pagination and handler |
 | `protocols/helm/runtime` | Helm services, repository requests and exact chart upload route |
 | `protocols/pypi/runtime` | PyPI services, simple index controller, package downloads and legacy uploads |
 | `protocols/npm/runtime` | npm package, search and publishing services, HTTP handler and host login contract |
@@ -159,7 +161,7 @@ protocol modules from referencing `server`.
 
 ### Repository runtime dependencies
 
-The application assembles all 24 protocol runtimes and the shared `repository-runtime`.
+The application assembles all 25 protocol runtimes and the shared `repository-runtime`.
 NuGet, RubyGems, Hugging Face, Yum, OHPM, Composer, Terraform, Swift, Conda,
 Ansible Galaxy, APT, Alpine, R and Conan reuse Raw asset services. No runtime module depends on the application.
 `server` owns Spring Boot startup and assembly, database connections, outbound TLS,
@@ -312,8 +314,8 @@ legacy row has no policy-scoped cache generation. For a cached group artifact,
 `RepositoryReadPolicy.GroupCacheRead` carries the entry group, concrete source and served blob
 to the host's download policy. Each cache retains its own TTL and generation.
 
-All 24 formats have explicit handlers. Git LFS registers hosted routes only. Each of the
-other 23 registers a handler for every repository type and verb exposed by
+All 25 formats have explicit handlers. Git LFS registers hosted routes only. Each of the
+other 24 registers a handler for every repository type and verb exposed by
 `RepositoryProtocolController` and rejects unsupported operations itself. The exact hosted
 Helm `POST api/charts` route takes precedence over the general Helm handler.
 Maven and Docker retain their original route order of 1,000. Docker handles directory

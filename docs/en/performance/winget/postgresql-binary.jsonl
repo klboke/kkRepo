@@ -1,0 +1,31 @@
+{"commit": "473a2ce7aad01cb0d45842f9abb554def8d14697", "size": 10000, "delayMs": 20, "runtime": "jvm", "database": "postgresql"}
+{"round": 0, "workers": 8, "op": "direct", "manifestGets": 120, "query": "", "n": 120, "p50": 29.27, "p95": 35.34, "rps": 262.01}
+{"round": 0, "workers": 8, "op": "disabled", "manifestGets": 120, "query": "", "n": 120, "p50": 43.48, "p95": 54.73, "rps": 174.4}
+{"round": 0, "workers": 8, "op": "cold", "manifestGets": 120, "query": "", "n": 120, "p50": 136.78, "p95": 231.51, "rps": 53.05}
+{"round": 0, "workers": 8, "op": "local", "manifestGets": 0, "query": "", "n": 120, "p50": 17.0, "p95": 21.87, "rps": 437.75}
+{"round": 0, "workers": 8, "op": "peer", "manifestGets": 0, "query": "", "n": 120, "p50": 25.77, "p95": 280.49, "rps": 170.89}
+{"round": 0, "workers": 8, "op": "id", "n": 24, "p50": 28.19, "p95": 37.65, "rps": 259.44}
+{"round": 0, "workers": 8, "op": "prefix", "n": 24, "p50": 58.82, "p95": 75.52, "rps": 129.88}
+{"round": 0, "workers": 8, "op": "substring", "n": 24, "p50": 973.11, "p95": 1067.11, "rps": 7.98}
+{"round": 0, "workers": 8, "op": "empty", "n": 24, "p50": 935.48, "p95": 971.87, "rps": 8.54}
+{"round": 1, "workers": 8, "op": "disabled", "manifestGets": 120, "query": "", "n": 120, "p50": 39.85, "p95": 44.2, "rps": 195.95}
+{"round": 1, "workers": 8, "op": "direct", "manifestGets": 120, "query": "", "n": 120, "p50": 32.7, "p95": 37.0, "rps": 237.45}
+{"round": 1, "workers": 8, "op": "cold", "manifestGets": 120, "query": "", "n": 120, "p50": 154.08, "p95": 570.07, "rps": 36.37}
+{"round": 1, "workers": 8, "op": "peer", "manifestGets": 0, "query": "", "n": 120, "p50": 22.68, "p95": 31.6, "rps": 336.27}
+{"round": 1, "workers": 8, "op": "local", "manifestGets": 0, "query": "", "n": 120, "p50": 21.84, "p95": 153.72, "rps": 213.31}
+{"round": 1, "workers": 8, "op": "id", "n": 24, "p50": 33.69, "p95": 42.41, "rps": 213.81}
+{"round": 1, "workers": 8, "op": "prefix", "n": 24, "p50": 43.53, "p95": 49.99, "rps": 170.51}
+{"round": 1, "workers": 8, "op": "substring", "n": 24, "p50": 1296.13, "p95": 1353.1, "rps": 6.12}
+{"round": 1, "workers": 8, "op": "empty", "n": 24, "p50": 1599.27, "p95": 2199.82, "rps": 4.78}
+{"round": 2, "workers": 8, "op": "direct", "manifestGets": 120, "query": "", "n": 120, "p50": 30.84, "p95": 36.66, "rps": 249.35}
+{"round": 2, "workers": 8, "op": "disabled", "manifestGets": 120, "query": "", "n": 120, "p50": 41.59, "p95": 45.79, "rps": 186.68}
+{"round": 2, "workers": 8, "op": "cold", "manifestGets": 120, "query": "", "n": 120, "p50": 141.54, "p95": 161.81, "rps": 54.37}
+{"round": 2, "workers": 8, "op": "local", "manifestGets": 0, "query": "", "n": 120, "p50": 21.82, "p95": 29.04, "rps": 345.03}
+{"round": 2, "workers": 8, "op": "peer", "manifestGets": 0, "query": "", "n": 120, "p50": 25.0, "p95": 31.74, "rps": 307.91}
+{"round": 2, "workers": 8, "op": "id", "n": 24, "p50": 32.2, "p95": 40.85, "rps": 224.5}
+{"round": 2, "workers": 8, "op": "prefix", "n": 24, "p50": 45.54, "p95": 53.31, "rps": 164.51}
+{"round": 2, "workers": 8, "op": "substring", "n": 24, "p50": 1399.12, "p95": 1415.94, "rps": 5.78}
+{"round": 2, "workers": 8, "op": "empty", "n": 24, "p50": 1321.04, "p95": 1639.55, "rps": 5.59}
+{"op": "pages-perf", "pages": 100, "ids": 10000, "firstMs": 41.15, "totalMs": 3546.4}
+{"op": "pages-remote", "pages": 2, "ids": 126, "firstMs": 26.91, "totalMs": 56.87}
+{"op": "pages-big", "pages": 102, "ids": 10126, "firstMs": 41.94, "totalMs": 4186.47}

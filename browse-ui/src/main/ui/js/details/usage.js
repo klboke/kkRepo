@@ -18,6 +18,7 @@ import { pypiUsageDetail } from "../formats/pypi.js";
 import { rUsageDetail } from "../formats/r.js";
 import { swiftUsageDetail } from "../formats/swift.js";
 import { terraformUsageDetail } from "../formats/terraform.js";
+import { wingetUsageDetail } from "../formats/winget.js";
 import { currentRepository, repositoryBaseUrl } from "../repositories/list.js";
 import { state } from "../tree/browser.js";
 
@@ -81,6 +82,7 @@ const usageProviders = new Map([
   ["r", rUsageDetail],
   ["swift", swiftUsageDetail],
   ["terraform", terraformUsageDetail],
+  ["winget", wingetUsageDetail],
 ]);
 
 async function usageDetailForEntry(entry, detail = null) {

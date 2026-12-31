@@ -153,3 +153,8 @@
   --format-color: #e55335;
   --format-logo: url("./formats/gitlfs.svg?v=20261009-mask-1");
 }
+
+.format-logo-winget {
+  --format-color: #0078d4;
+  --format-logo: url("/browse/assets/formats/winget.svg?v=20261009-mask-1");
+}

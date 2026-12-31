@@ -176,6 +176,12 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       response.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
       return;
     }
+    if (repository.get().format() == RepositoryFormat.WINGET && !target.repositoryBrowseRoute()
+        && !target.componentUploadRoute() && "GET".equals(target.method()) && "information".equals(target.path())
+        && !authenticationService.hasPresentedCredentials(request)) {
+      filterChain.doFilter(request, response);
+      return;
+    }
     if (repository.get().format() == RepositoryFormat.OHPM && target.componentUploadRoute()) {
       if (ohpmAccess == null) {
         response.sendError(503, "OHPM authentication unavailable");
@@ -259,9 +265,11 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
     if (authenticated.isEmpty()) {
       boolean explicitCredential = terraformUrlToken != null
           || authenticationService.hasPresentedCredentials(request);
-      // Nexus model: a credential-free request runs as the anonymous user for every action, so
-      // its roles alone decide reads, writes and deletes. Denials below challenge for credentials.
-      authenticated = !explicitCredential
+      // WinGet allows anonymous consumption only. This includes POST manifestSearch,
+      // while publishing via either the REST source or the Components API requires a login.
+      boolean wingetWrite = repository.get().format() == RepositoryFormat.WINGET
+          && !target.readOnly(RepositoryFormat.WINGET);
+      authenticated = !explicitCredential && !wingetWrite
               && !isSwiftLogin(repository.get(), target)
               && !isConanCredentialRoute(repository.get(), target)
           ? authenticationService.authenticateAnonymous(request)
@@ -320,6 +328,13 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
     return switch (format) {
       case PYPI -> PypiRequestPath.decode(path);
       case GO, MAVEN2 -> UriPathDecoder.decodePath(path);
+      case WINGET -> {
+        String decoded = UriPathDecoder.decodePath(path);
+        if (!decoded.equals(decoded.trim()) || decoded.startsWith("/")) {
+          throw new IllegalArgumentException("Invalid WinGet path");
+        }
+        yield decoded;
+      }
       case COMPOSER -> COMPOSER_PATH_PARSER.canonicalize(path);
       default -> null;
     };
@@ -487,6 +502,9 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   }
 
   private static List<PermissionAction> actionsForRepository(String method, String path, RepositoryFormat format) {
+    if (format == RepositoryFormat.WINGET && "POST".equalsIgnoreCase(method) && "manifestSearch".equals(path)) {
+      return List.of(PermissionAction.READ);
+    }
     if (format == RepositoryFormat.NPM && isNpmAuditRoute(method, path)) {
       return List.of(PermissionAction.READ, PermissionAction.BROWSE);
     }

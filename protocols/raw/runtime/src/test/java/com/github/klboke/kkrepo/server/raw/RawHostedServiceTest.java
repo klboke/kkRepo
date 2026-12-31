@@ -66,6 +66,28 @@ class RawHostedServiceTest {
   }
 
   @Test
+  void verifiedDownloadsServeOnlyTheCheckedBlobBinding() {
+    var fixture = fixture();
+    var repo = runtime(RepositoryType.HOSTED, 1L, "ALLOW");
+    var asset = snapshot("tool.msi").toAssetRecord();
+    var digest = "a".repeat(64);
+    var blob = new AssetBlobRecord(2L, 1L, "blob://bucket/file", null, "file", null,
+        "sha1", digest, "md5", 4L, "application/octet-stream", "winget", null,
+        Instant.EPOCH, Instant.EPOCH, Map.of());
+    when(fixture.assetDao.findAssetByPath(repo.id(), "tool.msi")).thenReturn(Optional.of(asset));
+    when(fixture.assetDao.findBlobById(2L)).thenReturn(Optional.empty(), Optional.of(blob));
+    for (String expected : List.of(digest, "b".repeat(64))) {
+      assertThrows(RepositoryExceptions.NotFoundException.class,
+          () -> fixture.service.getInternalVerified(repo, "tool.msi", false, expected));
+    }
+    verifyNoInteractions(fixture.reader, fixture.cache);
+    var result = RepositoryResponse.noBody(200);
+    when(fixture.reader.serveSnapshot(CachedAssetMetadata.of(asset, blob), true, "tool.msi", "ATTACHMENT"))
+        .thenReturn(result);
+    assertSame(result, fixture.service.getInternalVerified(repo, "tool.msi", true, digest));
+  }
+
+  @Test
   void servesDirectoryIndexFallback() {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.HOSTED, 1L, "ALLOW");

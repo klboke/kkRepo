@@ -65,6 +65,7 @@ const FILE_ICON_RULES = Object.freeze([
 function fileIconName(name, repositoryFormat = "") {
   const normalized = String(name || "").toLowerCase();
   const format = String(repositoryFormat || "").toLowerCase();
+  if (format === "winget" && /[.](msi|exe|msix|msixbundle|appx|appxbundle)$/.test(normalized)) return "file-box";
   if (format === "alpine" && normalized.endsWith(".apk")) return "file-apk";
   if (format === "r" && normalized.endsWith(".tar.gz")) return "file-archive";
   if (format === "cargo" && normalized && !normalized.includes(".")) return "file-json";
@@ -88,7 +89,9 @@ const ICON_ARCHIVE = lucideIcon("archive", "tree-icon");
 
 const VERSION_DIR_RE = /^\d/;
 
-function iconForDir(name) {
+function iconForDir(name, path, repositoryFormat = currentRepository()?.format) {
+  // A WinGet ID may start with a digit (7zip.7zip), and a version may start with a letter.
+  if (repositoryFormat === "winget") return path.includes("/") ? ICON_ARCHIVE : ICON_FOLDER;
   // Nexus uses an orange archive box for version directories (1.6, 1.7.0, 1.0-SNAPSHOT…),
   // yellow folder for everything else.
   return VERSION_DIR_RE.test(name) ? ICON_ARCHIVE : ICON_FOLDER;

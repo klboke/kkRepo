@@ -20,6 +20,7 @@ final class BrowseDownloadUrls {
    * formats keep the stored path as is: most of them look assets up by the raw request path.
    */
   static String encodePath(RepositoryFormat format, String path) {
+    if (format == RepositoryFormat.WINGET) return UriUtils.encodePath(path, StandardCharsets.UTF_8);
     return format == RepositoryFormat.MAVEN2 ? UriUtils.encodePath(path, StandardCharsets.UTF_8) : path;
   }
 }

@@ -27,6 +27,8 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.ohpm.OhpmAccess;
 import com.github.klboke.kkrepo.server.ohpm.OhpmHostedService;
+import com.github.klboke.kkrepo.protocol.winget.WingetProtocol;
+import com.github.klboke.kkrepo.server.winget.WingetHostedService;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ComponentUploadAccess;
 import com.github.klboke.kkrepo.server.security.ManagementAuditFilter;
@@ -79,6 +81,9 @@ public class ComponentUploadService {
               field("extension", "STRING", "Extension", false, null),
               field("asset", "FILE", "Asset", false, null))),
       singleAsset("npm"),
+      new UploadDefinition("winget", false, List.of(),
+          List.of(field("asset", "FILE", "WinGet REST manifest (JSON)", false, null),
+              field("installer", "FILE", "Installer matching an InstallerSha256 (repeatable)", true, null))),
       new UploadDefinition("ohpm", false,
           List.of(field("tag", "STRING", "Distribution tag (defaults to latest)", true, "Publication metadata")),
           List.of(
@@ -188,6 +193,13 @@ public class ComponentUploadService {
   private AptService aptService;
   private AlpineService alpineService;
   private RService rService;
+  private WingetHostedService wingetHosted;
+
+  @Autowired
+  void setWingetHosted(WingetHostedService wingetHosted) {
+    this.wingetHosted = wingetHosted;
+  }
+
   private OhpmHostedService ohpmHosted;
   private OhpmAccess ohpmAccess;
   private final MavenPathParser mavenPathParser = new MavenPathParser();
@@ -383,6 +395,22 @@ public class ComponentUploadService {
       case APT -> uploadApt(runtime, upload, createdBy, createdByIp);
       case ALPINE -> uploadAlpine(runtime, upload, createdBy, createdByIp);
       case R -> uploadR(runtime, upload, createdBy, createdByIp);
+      case WINGET -> {
+        var manifests = new java.util.ArrayList<MultipartFile>();
+        var installers = new java.util.ArrayList<MultipartFile>();
+        rawFiles.forEach((key, values) -> {
+          switch (stripFormatPrefix(format, key)) {
+            case "asset" -> manifests.addAll(values);
+            case "installer" -> installers.addAll(values);
+            default -> throw new UploadValidationException("Unexpected WinGet upload part");
+          }
+        });
+        if (manifests.size() != 1) throw new UploadValidationException("Upload one WinGet REST manifest");
+        try (var stream = manifests.getFirst().getInputStream()) {
+          var manifest = WingetProtocol.parse(stream.readNBytes(WingetProtocol.MAX_BYTES + 1));
+          yield wingetHosted.upload(runtime, manifest, installers, subject, createdByIp);
+        }
+      }
       case GITLFS -> throw new UploadValidationException("Git LFS uploads must use the Git LFS Batch/basic API");
       case OHPM -> uploadOhpm(runtime, upload, createdBy, createdByIp);
       case HUGGINGFACE -> throw new UploadValidationException(
@@ -1044,6 +1072,7 @@ public class ComponentUploadService {
       case APT -> "apt";
       case ALPINE -> "alpine";
       case R -> "r";
+      case WINGET -> "winget";
       case GITLFS -> "gitlfs";
       case HUGGINGFACE -> "huggingface";
       case RAW -> "raw";

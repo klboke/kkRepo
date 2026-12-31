@@ -41,6 +41,7 @@ const SEARCH_ROUTE_FORMAT = {
   r: "r",
   huggingface: "huggingface",
   gitlfs: "gitlfs",
+  winget: "winget",
   pypi: "pypi",
   rubygems: "rubygems",
   yum: "yum",
@@ -70,6 +71,7 @@ const FORMAT_ROUTE_SEGMENT = {
   r: "r",
   huggingface: "huggingface",
   gitlfs: "gitlfs",
+  winget: "winget",
   pypi: "pypi",
   rubygems: "rubygems",
   yum: "yum",
@@ -99,6 +101,7 @@ const SEARCH_FORMAT_LABEL = {
   r: "R / CRAN",
   huggingface: "Hugging Face Models",
   gitlfs: "Git LFS",
+  winget: "WinGet",
   pypi: "PyPI",
   rubygems: "RubyGems",
   yum: "Yum",
@@ -196,6 +199,7 @@ function componentBrowsePath(component) {
   if (format === "maven2") {
     return [group ? group.replaceAll(".", "/") : "", name, version].filter(Boolean).join("/");
   }
+  if (format === "winget") return [name, version].filter(Boolean).join("/");
   if (format === "pypi") {
     return [name, version].filter(Boolean).join("/");
   }

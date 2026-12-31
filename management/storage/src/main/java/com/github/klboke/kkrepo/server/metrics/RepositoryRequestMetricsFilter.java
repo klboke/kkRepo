@@ -324,6 +324,9 @@ public class RepositoryRequestMetricsFilter extends OncePerRequestFilter {
       case ALPINE -> alpineOperation(path, normalizedMethod);
       case R -> rOperation(path, normalizedMethod);
       case HUGGINGFACE -> huggingFaceOperation(path, normalizedMethod);
+      case WINGET -> path.equals("manifestSearch") ? "winget_search"
+          : path.equals("information") ? "winget_information"
+          : path.startsWith("packageManifests") ? "winget_manifest" : "winget_packages";
       case GITLFS -> path.equals("info/lfs/objects/batch") ? "gitlfs_batch"
           : path.endsWith("/verify") ? "gitlfs_verify"
           : "PUT".equals(normalizedMethod) ? "gitlfs_upload" : "gitlfs_download";

@@ -95,12 +95,26 @@ public class HttpRemoteFetcher {
 
   /** Issues a conditional GET (or HEAD) and returns the streaming body for the caller to drain. */
   public Result fetch(Request req) throws IOException {
+    return fetch(req, null, null);
+  }
+
+  /** Typed REST headers only. Never replay the body or opaque cursor on redirects. */
+  public Result fetchRest(Request req, String version, String continuation) throws IOException {
+    if (version == null || !version.matches("[0-9]+[.][0-9]+[.][0-9]+")
+        || (continuation != null && (continuation.length() > 4096 || continuation.isBlank()
+            || continuation.chars().anyMatch(c -> c < 32 || c > 126)))) {
+      throw new IOException("Invalid REST source headers");
+    }
+    return fetch(req, version, continuation);
+  }
+
+  private Result fetch(Request req, String version, String continuation) throws IOException {
     if (metrics == null) {
-      return fetchInternal(req, 0);
+      return fetchInternal(req, 0, version, continuation);
     }
     Timer.Sample sample = metrics.startTimer();
     try {
-      Result result = fetchInternal(req, 0);
+      Result result = fetchInternal(req, 0, version, continuation);
       metrics.recordProxyRemote(
           req.repository(),
           req.format(),
@@ -149,13 +163,14 @@ public class HttpRemoteFetcher {
     }
   }
 
-  private Result fetchInternal(Request req, int redirects) throws IOException {
+  private Result fetchInternal(Request req, int redirects, String version, String continuation) throws IOException {
     checkOutbound(req);
     if (proxyFactory == null) {
       throw new IllegalStateException("Outbound HTTP client factory is required");
     }
     try {
-      return fetchInternal(req, redirects, resolveTarget(req, redirects == 0 ? "remote fetch" : "remote redirect", redirects));
+      return fetchInternal(req, redirects, resolveTarget(req, redirects == 0 ? "remote fetch" : "remote redirect", redirects),
+          version, continuation);
     } catch (SecurityValidationException e) {
       // Tag only transport validation failures, never a caller's response/scan policy failure.
       throw new RemoteRequestRejectedException(e);
@@ -180,12 +195,14 @@ public class HttpRemoteFetcher {
   private Result fetchInternal(
       Request req,
       int redirects,
-      OutboundRequestPolicy.ResolvedHttpTarget target)
+      OutboundRequestPolicy.ResolvedHttpTarget target, String version, String continuation)
       throws IOException {
     URI uri = target.uri();
     Map<String, String> headers = new LinkedHashMap<>();
     headers.put("Accept", req.accept() == null || req.accept().isBlank() ? "*/*" : req.accept());
     headers.put("User-Agent", "kkrepo/0.1");
+    if (version != null) headers.put("Version", version);
+    if (continuation != null) headers.put("ContinuationToken", continuation);
     if (req.byteRange() != null) {
       headers.put("Range", req.byteRange().range());
       if (req.byteRange().ifRange() != null) headers.put("If-Range", req.byteRange().ifRange());
@@ -223,6 +240,7 @@ public class HttpRemoteFetcher {
         int redirectStatus = response.status();
         Map<String, String> redirectHeaders = response.headers();
         response.close();
+        if (version != null) throw new IOException("Configure the final REST source URL");
         if (redirects >= MAX_REDIRECTS) {
           throw new IOException("Too many redirects fetching from " + uri.getHost());
         }
@@ -254,7 +272,7 @@ public class HttpRemoteFetcher {
             preserveBody ? req.requestContentType() : null,
             req.ntlmCredentialsForRedirect(uri, redirected),
             req.repositoryOrigin(), req.redirectPolicy(), req.byteRange());
-        Result redirectedResult = fetchInternal(redirectedRequest, redirects + 1);
+        Result redirectedResult = fetchInternal(redirectedRequest, redirects + 1, null, null);
         return redirectedResult.withInheritedHeaders(redirectHeaders);
       }
       return new Result(response.status(), response.headers(), releaseOnClose(response));

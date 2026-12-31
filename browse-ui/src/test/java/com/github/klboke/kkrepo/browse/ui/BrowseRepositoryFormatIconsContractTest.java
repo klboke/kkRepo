@@ -14,10 +14,10 @@ import org.junit.jupiter.api.Test;
 class BrowseRepositoryFormatIconsContractTest {
   private static final List<String> FORMATS = List.of(
       "maven2", "npm", "ohpm", "pypi", "cargo", "pub", "composer", "terraform", "swift",
-      "ansiblegalaxy", "conda", "conan", "apt", "alpine", "gitlfs", "huggingface", "go",
+      "ansiblegalaxy", "conda", "conan", "apt", "alpine", "gitlfs", "winget", "huggingface", "go",
       "helm", "docker", "nuget", "rubygems", "yum", "r", "raw");
   private static final List<String> SEARCH_FORMATS = List.of(
-      "maven2", "npm", "pypi", "docker", "nuget", "go", "helm", "cargo");
+      "maven2", "npm", "pypi", "docker", "nuget", "go", "helm", "cargo", "winget");
 
   @Test
   void repositoryFormatColumnUsesSharedBrandIcons() throws IOException {

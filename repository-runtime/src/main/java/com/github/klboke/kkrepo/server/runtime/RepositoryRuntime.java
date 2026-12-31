@@ -51,7 +51,8 @@ public record RepositoryRuntime(
     boolean streamingEnabled,
     String dockerWritableMember,
     Integer negativeCacheMinutes,
-    Integer proxyTimeoutSeconds) {
+    Integer proxyTimeoutSeconds,
+    boolean respectUpstreamCacheControl) {
   /** Legacy snapshots inherit the server-wide proxy negative cache settings. */
   public RepositoryRuntime(
       long id,
@@ -93,7 +94,7 @@ public record RepositoryRuntime(
         dockerConnectorEnabled, dockerConnectorPort, dockerConnectorPublicUrl, cargoRequireAuthentication,
         members, outboundProxy, minimumReleaseAgeMinutes, allowedRedirectHosts, ntlmCredentials,
         yumRepodataDepth, conanManifestMaxEntries, conanManifestMaxBytes, streamingEnabled,
-        dockerWritableMember, null, null);
+        dockerWritableMember, null, null, true);
   }
 
 
@@ -691,7 +692,8 @@ public record RepositoryRuntime(
         proxyRemoteBearerToken, rawContentDisposition, dockerConnectorEnabled, dockerConnectorPort,
         dockerConnectorPublicUrl, cargoRequireAuthentication, replacement, proxy,
         minimumReleaseAgeMinutes, allowedRedirectHosts, ntlmCredentials, yumRepodataDepth,
-        conanManifestMaxEntries, conanManifestMaxBytes, streamingEnabled, dockerWritableMember, negativeCacheMinutes, proxyTimeoutSeconds);
+        conanManifestMaxEntries, conanManifestMaxBytes, streamingEnabled, dockerWritableMember, negativeCacheMinutes, proxyTimeoutSeconds,
+        respectUpstreamCacheControl);
   }
 
   /** Authentication and discovery never inherit the content-only standalone star. */
@@ -705,7 +707,8 @@ public record RepositoryRuntime(
         dockerConnectorPort, dockerConnectorPublicUrl, cargoRequireAuthentication, members,
         outboundProxy, minimumReleaseAgeMinutes, strictRedirectHosts(), ntlmCredentials,
         yumRepodataDepth, conanManifestMaxEntries, conanManifestMaxBytes, streamingEnabled, dockerWritableMember,
-        negativeCacheMinutes, proxyTimeoutSeconds);
+        negativeCacheMinutes, proxyTimeoutSeconds,
+        respectUpstreamCacheControl);
   }
 
   /** Combines operator-configured hosts with protocol-owned redirect destinations. */

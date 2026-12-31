@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       client_protocol:
-        description: Run all client protocols or targeted OHPM acceptance
+        description: Run all clients or targeted OHPM or WinGet acceptance
         required: false
         default: all
         type: string
@@ -57,6 +57,7 @@ on:
         options:
           - all
           - ohpm
+          - winget
       suite:
         description: Compatibility suite to run
         required: true
@@ -133,6 +134,7 @@ jobs:
   prepare-swift-images:
     name: Prepare SDK and Swift client images
     if: >-
+      inputs.client_protocol != 'winget' &&
       (inputs.swift_images_prepared != true || inputs.client_toolchain_epoch == '') &&
       (
         github.event_name == 'schedule' ||
@@ -159,6 +161,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     if: >-
+      inputs.client_protocol != 'winget' &&
       always() &&
       !cancelled() &&
       (inputs.candidate_image_artifact != '' || needs.build-candidate.result == 'success') &&
@@ -481,6 +484,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 60
     if: >-
+      inputs.client_protocol != 'winget' &&
       always() &&
       !cancelled() &&
       inputs.runtime != 'native' &&
@@ -584,12 +588,66 @@ jobs:
           path: artifacts/swift-platform-e2e/
           if-no-files-found: ignore
 
+  winget-windows-e2e:
+    name: WinGet install and uninstall (Windows, ${{ matrix.database }})
+    needs: build-candidate
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [mysql, postgresql]
+    if: >-
+      always() && !cancelled() &&
+      inputs.runtime != 'native' &&
+      inputs.client_protocol != 'ohpm' &&
+      (inputs.candidate_server_artifact != '' || needs.build-candidate.result == 'success') &&
+      (
+        inputs.suite == 'client-e2e' ||
+        (
+          github.event_name == 'pull_request' &&
+          contains(github.event.pull_request.labels.*.name, 'run-client-e2e') &&
+          (
+            !contains(github.event.pull_request.labels.*.name, 'run-full-e2e') ||
+            (github.event.action == 'labeled' && github.event.label.name == 'run-client-e2e')
+          )
+        )
+      )
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.candidate_server_artifact || needs.build-candidate.outputs.server_artifact }}
+          path: artifacts/winget-server
+      - name: Install, run and uninstall a portable package from a trusted HTTPS group
+        shell: pwsh
+        run: |
+          $jar = Get-ChildItem artifacts/winget-server -Recurse -Filter kkrepo-server.jar | Select-Object -First 1
+          ./scripts/ci/winget-windows-e2e.ps1 -Database ${{ matrix.database }} -Jar $jar.FullName
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ inputs.artifact_prefix || 'jvm' }}-live-compat-${{ matrix.database }}-winget-windows-logs
+          path: artifacts/winget-windows
+          if-no-files-found: error
+          retention-days: 7
+
   swift-windows-e2e:
     name: Swift proxy resolve/build E2E (Windows)
     needs: build-candidate
     runs-on: windows-2022
     timeout-minutes: 60
     if: >-
+      inputs.client_protocol != 'winget' &&
       always() &&
       !cancelled() &&
       inputs.runtime != 'native' &&
@@ -690,6 +748,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     if: >-
+      inputs.client_protocol != 'winget' &&
       always() &&
       !cancelled() &&
       inputs.runtime != 'native' &&

@@ -425,6 +425,9 @@ public class RepositoryService implements RepositoryQueries {
 
     Long blobStoreId = resolveBlobStoreId(command.blobStoreName());
     Map<String, Object> attributes = new LinkedHashMap<>();
+    if (recipe.format() == RepositoryFormat.WINGET) {
+      attributes.put("sourceIdentifier", "kkrepo-" + java.util.UUID.randomUUID());
+    }
     if (!options.isEmpty()) attributes.put("nexus", options);
     if (recipe.format() == RepositoryFormat.YUM && input != null && input.signing() != null) {
       attributes.put("yumSigningConfigured", true);

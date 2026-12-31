@@ -54,6 +54,17 @@ function clearUploadForm() {
 }
 
 function buildUploadForm(repo, form) {
+  if (repo.format === "winget") {
+    const file = document.getElementById("upload-file")?.files?.[0];
+    if (!file || !/\.json$/i.test(file.name) || !file.size || file.size > 4 * 1024 * 1024) {
+      throw new Error("Select a WinGet JSON manifest up to 4 MiB.");
+    }
+    form.append("winget.asset", file, file.name);
+    for (const installer of document.getElementById("upload-winget-installers")?.files || []) {
+      form.append("winget.installer", installer, installer.name);
+    }
+    return;
+  }
   if (repo.format === "ohpm") {
     const har = document.getElementById("upload-file")?.files?.[0];
     const hsp = document.getElementById("upload-ohpm-hsp")?.files?.[0];

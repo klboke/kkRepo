@@ -33,7 +33,7 @@ class BrowseGlobalComponentSearchContractTest {
     assertTrue(index.contains("<span>All components</span>"));
     assertTrue(index.contains("data-search-format=\"custom\""));
     assertTrue(index.contains("<span>Custom search</span>"));
-    assertEquals(10L, index.lines()
+    assertEquals(11L, index.lines()
         .filter(line -> line.contains("class=\"side-subitem\""))
         .count());
     assertTrue(index.contains("<form class=\"search-form\" id=\"component-search-form\">"));
@@ -44,7 +44,7 @@ class BrowseGlobalComponentSearchContractTest {
     assertTrue(index.contains("id=\"component-custom-format-options\""));
     assertTrue(index.indexOf("id=\"component-custom-format-filter\"")
         < index.indexOf("id=\"component-custom-format-options\""));
-    assertEquals(23L, index.lines()
+    assertEquals(24L, index.lines()
         .filter(line -> line.contains("class=\"search-format-option\""))
         .count());
     assertTrue(index.contains(

@@ -256,6 +256,20 @@ class RepositoryDataMigrationServiceTest {
   }
 
   @Test
+  void wingetRecipesHaveNoNexusMigrationSource() throws Exception {
+    var inventory = inventory(
+        repository("winget-hosted", "winget", "hosted"),
+        repository("winget-remote", "winget", "proxy"));
+    assertEquals(List.of(), sourceRepositories(List.of(), List.of(), inventory));
+    assertTrue(assertThrows(IllegalArgumentException.class,
+        () -> sourceRepositories(List.of("winget-hosted"), List.of(), inventory))
+        .getMessage().contains("unsupported format winget"));
+    assertTrue(assertThrows(IllegalArgumentException.class,
+        () -> sourceRepositories(List.of(), List.of("winget-remote"), inventory))
+        .getMessage().contains("unsupported format winget"));
+  }
+
+  @Test
   void requestedRepositoriesLimitHostedDataMigrationScope() throws Exception {
     List<?> sources = sourceRepositories(
         List.of("docker-hosted"),

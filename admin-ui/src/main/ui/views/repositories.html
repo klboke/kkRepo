@@ -228,6 +228,10 @@
                 </span>
                 <input id="repository-minimum-release-age" type="number" min="0" value="0" aria-labelledby="repository-minimum-release-age-label">
               </label>
+              <div class="checkbox-with-help" id="repository-winget-cache-field" hidden>
+                <label class="checkbox-field"><input id="repository-winget-respect-cache" type="checkbox" checked><span>Respect upstream cache headers</span></label>
+                <span class="field-help" tabindex="0" role="note" aria-label="Clear only for a trusted WinGet source. Use repository cache lifetimes even for no-store or no-cache. Private responses and Vary: * remain uncached." data-tooltip="Clear only for a trusted WinGet source. Use repository cache lifetimes even for no-store or no-cache. Private responses and Vary: * remain uncached."><span class="lucide-icon icon-info" aria-hidden="true"></span></span>
+              </div>
               <div class="checkbox-with-help" id="repository-streaming-field">
                 <label class="checkbox-field"><input id="repository-streaming-enabled" type="checkbox"><span>Allow streaming downloads</span></label>
                 <span class="field-help" tabindex="0" role="note" aria-label="Send supported uncached artifacts while downloading, then cache the complete validated file. Requests requiring whole-file inspection or security scanning remain buffered. Partial downloads are not cached." data-tooltip="Send supported uncached artifacts while downloading, then cache the complete validated file. Requests requiring whole-file inspection or security scanning remain buffered. Partial downloads are not cached."><span class="lucide-icon icon-info" aria-hidden="true"></span></span>

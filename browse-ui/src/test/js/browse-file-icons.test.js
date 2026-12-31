@@ -44,6 +44,9 @@ test("maps supported repository artifacts to precise file icons", () => {
     ["model-00001-of-00002.safetensors", "huggingface", "layers"],
     ["model.safetensors.index.json", "huggingface", "file-json"],
     ["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "docker", "binary"],
+    ["manifest.json", "winget", "file-json"],
+    ["7z2606-x64.msi", "winget", "file-box"],
+    ["jq-windows-amd64.exe", "winget", "file-box"],
     ["unknown.asset", "raw", "file"],
   ];
   for (const [name, format, expected] of cases) {
@@ -59,4 +62,19 @@ test("matches file extensions case-insensitively", () => {
   assert.equal(fileIconName("MODEL.SAFETENSORS", "huggingface"), "layers");
   assert.equal(fileIconName("PYTORCH_MODEL.BIN", "huggingface"), "binary");
   assert.equal(fileIconName("PACKAGE.APK", "raw"), "file");
+});
+
+test("WinGet uses the directory level to distinguish package IDs from versions", () => {
+  const context = declarations.context({ lucideIcon: name => name });
+  vm.runInContext(
+    declarations("ICON_FOLDER", "ICON_ARCHIVE", "VERSION_DIR_RE", "iconForDir"),
+    context,
+  );
+  const { iconForDir } = context;
+  assert.equal(iconForDir("7zip.7zip", "7zip.7zip", "winget"), "folder");
+  assert.equal(iconForDir("Git.Git", "Git.Git", "winget"), "folder");
+  assert.equal(iconForDir("26.06", "7zip.7zip/26.06", "winget"), "archive");
+  assert.equal(iconForDir("v2", "Example.App/v2", "winget"), "archive");
+  assert.equal(iconForDir("1.0", "org/example/example/1.0", "maven2"), "archive");
+  assert.equal(iconForDir("lodash", "lodash", "npm"), "folder");
 });

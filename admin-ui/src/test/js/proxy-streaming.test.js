@@ -121,3 +121,19 @@ test('only the repository override mode enables and sends custom proxy settings'
   assert.equal(element('repository-outbound-proxy-host').disabled, true);
   assert.equal(element('repository-outbound-proxy-host').value, 'egress.example.org');
 });
+
+test('only WinGet proxies can override upstream freshness and reset to respecting it', () => {
+  const { context, element } = form({ name: 'feed', recipe: 'winget-proxy', format: 'winget', type: 'PROXY',
+    online: true, proxy: { remoteUrl: 'https://example.org', respectUpstreamCacheControl: false } });
+  element('repository-recipe').value = 'winget-proxy';
+  assert.equal(context.repositoryFormPayload().proxy.respectUpstreamCacheControl, true);
+  context.showEditRepositoryForm('feed');
+  assert.equal(element('repository-winget-cache-field').hidden, false);
+  assert.equal(context.repositoryFormPayload().proxy.respectUpstreamCacheControl, false);
+  element('repository-recipe').value = 'maven2-proxy';
+  context.refreshRepositoryRecipeControls();
+  assert.equal(element('repository-winget-cache-field').hidden, true);
+  assert.equal(context.repositoryFormPayload().proxy.respectUpstreamCacheControl, undefined);
+  context.setRepositoryFormDefaults();
+  assert.equal(element('repository-winget-respect-cache').checked, true);
+});

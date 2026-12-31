@@ -184,6 +184,10 @@
     </dependency>
     <dependency>
       <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-protocol-winget-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
       <artifactId>kkrepo-protocol-ohpm-runtime</artifactId>
     </dependency>
     <dependency>
@@ -301,6 +305,10 @@
     <dependency>
       <groupId>com.github.klboke</groupId>
       <artifactId>kkrepo-protocol-gitlfs</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-protocol-winget</artifactId>
     </dependency>
     <dependency>
       <groupId>com.github.klboke</groupId>

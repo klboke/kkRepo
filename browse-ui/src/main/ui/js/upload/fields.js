@@ -57,6 +57,14 @@ function renderUploadFields() {
     fields.innerHTML = '<div class="muted-row upload-empty">No supported hosted repository selected.</div>';
     return;
   }
+  if (repo.format === "winget") {
+    fields.innerHTML = `
+      ${uploadFileField("WinGet manifest", '<input id="upload-file" type="file" accept=".json,application/json" required>')}
+      ${uploadFileField("Installers (optional)", '<input id="upload-winget-installers" type="file" multiple accept=".msi,.exe,.msix,.msixbundle,.appx,.appxbundle,.zip">')}
+      <p class="upload-help">Choose a WinGet REST manifest (JSON, up to 4 MiB). Each attached file must match an InstallerSha256. WinGet downloads attached files from this repository. Other installers retain their original URLs. Upload creates a new package.</p>
+    `;
+    return;
+  }
   if (repo.format === "ohpm") {
     fields.innerHTML = `
       ${uploadFileField("HAR archive or HSP bundle", '<input id="upload-file" type="file" accept=".har,.tgz,.tar.gz" required>')}

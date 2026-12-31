@@ -24,6 +24,7 @@ const FORMAT_DISPLAY_NAMES = Object.freeze({
   r: "R / CRAN",
   huggingface: "Hugging Face Models",
   gitlfs: "Git LFS",
+  winget: "WinGet",
   raw: "Raw",
 });
 

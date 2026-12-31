@@ -1457,6 +1457,7 @@ class RepositoryDataMigrationWriter {
       case R -> source.sourcePath().endsWith(".tar.gz")
           && source.sourcePath().startsWith("src/contrib/")
           ? "r-source-package" : "r-metadata";
+      case WINGET -> "winget";
       case GITLFS -> "gitlfs";
       case OHPM -> throw new IllegalArgumentException("OHPM requires its independent import workflow");
       case HUGGINGFACE -> "huggingface-model-file";

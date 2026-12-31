@@ -6,7 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.KeywordCriterion;
+import com.github.klboke.kkrepo.persistence.jdbc.internal.JdbcComponentDao;
+import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JsonColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.ComponentSearchDocument;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.ComponentUpsert;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseType;
@@ -131,6 +134,17 @@ class PostgreSqlDatabaseDialectTest {
   }
 
   @Test
+  void nameLookupsUseTheExistingExpressionIndexAndRetainFullEquality() {
+    var jdbc = new RecordingJdbcTemplate();
+    var dao = new JdbcComponentDao(jdbc, new JsonColumns(new ObjectMapper(), dialect), dialect);
+    String prefix = "a".repeat(191);
+    dao.listByName(7L, prefix + "x");
+    assertTrue(jdbc.sql.getFirst().contains("LEFT(name, 191) = LEFT(?, 191) AND name = ?"));
+    dao.listByNames(7L, List.of(prefix + "x", prefix + "y"), 129);
+    assertTrue(jdbc.sql.getLast().contains("name IN (?,?) AND LEFT(name, 191) IN (LEFT(?, 191),LEFT(?, 191))"));
+  }
+
+  @Test
   void componentAndCacheOperationsUseAtomicReturningStatements() {
     RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate();
 
@@ -159,6 +173,12 @@ class PostgreSqlDatabaseDialectTest {
 
   private static final class RecordingJdbcTemplate extends JdbcTemplate {
     private final List<String> sql = new ArrayList<>();
+
+    @Override
+    public <T> List<T> query(String sql, org.springframework.jdbc.core.RowMapper<T> mapper, Object... args) {
+      this.sql.add(sql);
+      return List.of();
+    }
 
     @Override
     public int update(String sql, Object... args) {
