@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.runtime.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -38,6 +39,17 @@ import org.apache.hc.core5.http.message.BasicClassicHttpRequest;
 import org.junit.jupiter.api.Test;
 
 class ProxiedHttpClientFactoryTest {
+
+  @Test
+  void http2IsOptInAndKeepsExistingAliases() {
+    assertFalse(ProxiedHttpClientFactory.prefersHttp2(null));
+    for (String value : List.of("", "HTTP_1_1", "HTTP/1.1", "unknown")) {
+      assertFalse(ProxiedHttpClientFactory.prefersHttp2(value));
+    }
+    for (String value : List.of("HTTP_2", "http2", "2", " HTTP/2 ")) {
+      assertTrue(ProxiedHttpClientFactory.prefersHttp2(value));
+    }
+  }
 
   @Test
   void publicHttpsCapabilityDoesNotReuseThePooledClientCookieStore() throws Exception {

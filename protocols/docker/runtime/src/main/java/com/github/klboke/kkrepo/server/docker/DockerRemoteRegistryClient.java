@@ -187,7 +187,7 @@ public class DockerRemoteRegistryClient {
       } else if (sendCredentials) {
         basicAuthorization(runtime).ifPresent(value -> headers.put("Authorization", value));
       }
-      response = transportFactory.execute(
+      response = transportFactory.executeRepositoryRead(
           runtime.name(),
           proxy,
           "GET",
@@ -252,7 +252,7 @@ public class DockerRemoteRegistryClient {
       Map<String, String> headers = new LinkedHashMap<>();
       headers.put("User-Agent", "kkrepo/0.1");
       basicAuthorization(runtime).ifPresent(value -> headers.put("Authorization", value));
-      response = transportFactory.execute(
+      response = transportFactory.executeRepositoryRead(
           runtime.name(),
           proxy,
           "GET",

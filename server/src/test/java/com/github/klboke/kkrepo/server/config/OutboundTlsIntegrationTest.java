@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.http.OutboundTlsTrust;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
 import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
@@ -17,9 +18,11 @@ import com.sun.net.httpserver.HttpsServer;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigInteger;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,14 +30,30 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
+import org.apache.hc.core5.http.HttpRequest;
+import org.apache.hc.core5.http.URIScheme;
+import org.apache.hc.core5.http.impl.bootstrap.HttpAsyncServer;
+import org.apache.hc.core5.http.message.BasicHttpResponse;
+import org.apache.hc.core5.http.nio.entity.BasicAsyncEntityProducer;
+import org.apache.hc.core5.http.nio.support.BasicResponseProducer;
+import org.apache.hc.core5.http.nio.support.ImmediateResponseExchangeHandler;
+import org.apache.hc.core5.http.protocol.HttpCoreContext;
+import org.apache.hc.core5.http2.impl.nio.bootstrap.H2ServerBootstrap;
+import org.apache.hc.core5.http2.ssl.H2ServerTlsStrategy;
+import org.apache.hc.core5.io.CloseMode;
+import org.apache.hc.core5.reactor.IOReactorConfig;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.BasicConstraints;
 import org.bouncycastle.asn1.x509.Extension;
@@ -133,6 +152,158 @@ class OutboundTlsIntegrationTest {
     }
   }
 
+  @Test
+  void repositoryReadsNegotiateHttp2AndRetainHttp11ByDefault() throws Exception {
+    try (var upstream = dualProtocol(server);
+         var defaults = new ProxiedHttpClientFactory(60000, 3000, bundle(firstCa));
+         var enabled = new ProxiedHttpClientFactory(60000, 3000, 1000, bundle(firstCa), "HTTP_2")) {
+      String url = upstream.url("localhost", "/pkg%2Ffile?key=a%2Bb");
+      var request = HttpRemoteFetcher.Request.get(url).withConditional("revision", null);
+      try (var result = fetcher(defaults).fetch(request)) {
+        assertEquals("HTTP/1.1", result.header("X-Protocol"));
+      }
+      String connection;
+      try (var result = fetcher(enabled).fetch(request)) {
+        assertEquals(200, result.status());
+        assertEquals("HTTP/2.0", result.header("X-Protocol"));
+        assertEquals("/pkg%2Ffile?key=a%2Bb", result.header("X-Path"));
+        assertEquals("\"revision\"", result.header("X-Conditional"));
+        connection = result.header("X-Connection");
+        assertNotNull(connection);
+        assertArrayEquals(CONTENT, result.body().readAllBytes());
+      }
+      try (var result = fetcher(enabled).fetch(request.withByteRange("bytes=0-15", null))) {
+        assertEquals(connection, result.header("X-Connection"));
+        assertEquals("bytes=0-15", result.header("X-Range"));
+        assertNull(result.header("X-Conditional"));
+        assertArrayEquals(CONTENT, result.body().readAllBytes());
+      }
+      try (var result = fetcher(enabled).fetch(new HttpRemoteFetcher.Request(url, null, null, null, true))) {
+        assertEquals("HTTP/2.0", result.header("X-Protocol"));
+        assertEquals("HEAD", result.header("X-Method"));
+        assertEquals(-1, result.body().read());
+      }
+      var target = OutboundRequestPolicy.allowPrivateForTests().resolveHttpTarget(url, "other service");
+      try (var other = enabled.execute("other", null, "GET", target, Map.of(), 3000)) {
+        assertEquals("HTTP/1.1", other.header("X-Protocol"));
+      }
+    }
+  }
+
+  @Test
+  void http2DoesNotBypassExplicitProxyOrChangePostRequests() throws Exception {
+    try (var upstream = dualProtocol(server);
+         var proxy = FakeHttpProxyServer.startTunneling(request -> null,
+             request -> new InetSocketAddress("127.0.0.1", upstream.port()));
+         var enabled = new ProxiedHttpClientFactory(60000, 3000, 1000, bundle(firstCa), "HTTP_2")) {
+      var settings = new OutboundProxyConfig(
+          OutboundProxyConfig.Type.HTTP, "127.0.0.1", proxy.port(), null, null);
+      String url = upstream.url("localhost", "/pkg");
+      var request = new HttpRemoteFetcher.Request(url, null, null, null, HttpRemoteFetcher.TimeoutProfile.DEFAULT,
+          false, "raw", "RAW", null, null, Set.of(), settings);
+      try (var result = fetcher(enabled).fetch(request)) {
+        assertEquals("HTTP/1.1", result.header("X-Protocol"));
+        assertEquals("CONNECT", proxy.requests().getFirst().method());
+      }
+      try (var result = fetcher(enabled).fetch(
+          HttpRemoteFetcher.Request.get(url).withBody("application/octet-stream", CONTENT))) {
+        assertEquals("POST", result.header("X-Method"));
+        assertEquals("HTTP/1.1", result.header("X-Protocol"));
+      }
+    }
+  }
+
+  @Test
+  void negotiatedConnectionUsesOnlyThePinnedAddressAndOriginalAuthority() throws Exception {
+    try (var upstream = dualProtocol(identity("registry.invalid", firstCa, false));
+         var enabled = new ProxiedHttpClientFactory(60000, 3000, 1000, bundle(firstCa), "HTTP_2")) {
+      var target = org.mockito.Mockito.mock(OutboundRequestPolicy.ResolvedHttpTarget.class);
+      URI uri = URI.create(upstream.url("registry.invalid", "/pinned"));
+      org.mockito.Mockito.when(target.uri()).thenReturn(uri);
+      org.mockito.Mockito.when(target.addresses()).thenReturn(List.of(InetAddress.ofLiteral("127.0.0.1")));
+      try (var result = enabled.executeRepositoryRead("test", null, "GET", target, Map.of(), 3000)) {
+        assertEquals("HTTP/2.0", result.header("X-Protocol"));
+        assertEquals(uri.getRawAuthority(), result.header("X-Authority"));
+        assertArrayEquals(CONTENT, result.body().readAllBytes());
+      }
+      // Even at the same IP and port, another authority needs its own TLS handshake.
+      org.mockito.Mockito.when(target.uri()).thenReturn(URI.create(upstream.url("other.invalid", "/")));
+      verify(false, () -> enabled.executeRepositoryRead("test", null, "GET", target, Map.of(), 3000));
+    }
+  }
+
+  @Test
+  void negotiatedReadsRevalidateRedirectsAndStreamLargeResponses() throws Exception {
+    try (var upstream = dualProtocol(server);
+         var enabled = new ProxiedHttpClientFactory(60000, 3000, 1000, bundle(firstCa), "HTTP_2")) {
+      var client = fetcher(enabled);
+      try (var result = client.fetch(HttpRemoteFetcher.Request.get(upstream.url("localhost", "/redirect")))) {
+        assertEquals("HTTP/2.0", result.header("X-Protocol"));
+        assertEquals("/large", result.header("X-Path"));
+        assertArrayEquals(LARGE, result.body().readAllBytes());
+      }
+      var restricted = new HttpRemoteFetcher(
+          new OutboundRequestPolicy(false, "localhost"), null, enabled, 5, 5, 5, 5, 0);
+      assertThrows(HttpRemoteFetcher.RemoteRequestRejectedException.class, () ->
+          restricted.fetch(HttpRemoteFetcher.Request.get(upstream.url("localhost", "/blocked"))));
+      assertTimeoutPreemptively(Duration.ofSeconds(12), () -> {
+        for (int i = 0; i < 22; i++) {
+          try (var partial = client.fetch(HttpRemoteFetcher.Request.get(upstream.url("localhost", "/large")))) {
+            assertEquals(LARGE[0], partial.body().read());
+          }
+        }
+      });
+    }
+  }
+
+  private static HttpRemoteFetcher fetcher(ProxiedHttpClientFactory clients) {
+    return new HttpRemoteFetcher(OutboundRequestPolicy.allowPrivateForTests(), null, clients, 5, 5, 5, 5, 0);
+  }
+
+  private static final byte[] LARGE = new byte[512 * 1024];
+
+  private static DualProtocol dualProtocol(Identity identity) throws Exception {
+    var upstream = H2ServerBootstrap.bootstrap()
+        .setIOReactorConfig(IOReactorConfig.custom().setIoThreadCount(1).build())
+        .setTlsStrategy(new H2ServerTlsStrategy(serverContext(identity)))
+        .setRequestRouter((request, context) -> () ->
+            responseFor(request, HttpCoreContext.cast(context).getEndpointDetails().getRemoteAddress().toString()))
+        .create();
+    upstream.start();
+    var endpoint = upstream.listen(new InetSocketAddress("127.0.0.1", 0), URIScheme.HTTPS)
+        .get(5, TimeUnit.SECONDS);
+    return new DualProtocol(upstream, ((InetSocketAddress) endpoint.getAddress()).getPort());
+  }
+
+  private static ImmediateResponseExchangeHandler responseFor(HttpRequest request, String connection) {
+    if (request.getPath().equals("/redirect") || request.getPath().equals("/blocked")) {
+      var redirect = new BasicHttpResponse(302);
+      redirect.setHeader("Location", request.getPath().equals("/blocked")
+          ? "https://127.0.0.1:" + request.getAuthority().getPort() + "/large" : "/large");
+      return new ImmediateResponseExchangeHandler(new BasicResponseProducer(redirect));
+    }
+    var response = new BasicHttpResponse(200);
+    response.setHeader("X-Connection", connection);
+    response.setHeader("X-Method", request.getMethod());
+    response.setHeader("X-Protocol", request.getVersion().toString());
+    response.setHeader("X-Path", request.getPath());
+    response.setHeader("X-Authority", request.getAuthority().toString());
+    if (request.containsHeader("If-None-Match")) {
+      response.setHeader("X-Conditional", request.getFirstHeader("If-None-Match").getValue());
+    }
+    if (request.containsHeader("Range")) {
+      response.setHeader("X-Range", request.getFirstHeader("Range").getValue());
+    }
+    byte[] content = request.getPath().equals("/large") ? LARGE : CONTENT;
+    return new ImmediateResponseExchangeHandler(new BasicResponseProducer(
+        response, new BasicAsyncEntityProducer(content)));
+  }
+
+  private record DualProtocol(HttpAsyncServer server, int port) implements AutoCloseable {
+    String url(String host, String path) { return "https://" + host + ":" + port + path; }
+    public void close() { server.close(CloseMode.GRACEFUL); }
+  }
+
   private void assertAllClients(OutboundTlsTrust trust, Fixture fixture, boolean succeeds) throws Exception {
     try (var client = new S3ClientFactory(trust).client(config(fixture.url()))) {
       verify(succeeds, () -> {
@@ -153,6 +324,15 @@ class OutboundTlsIntegrationTest {
          var proxy = FakeHttpProxyServer.startTunneling(request -> null, request -> fixture.address());
          var socks = socksTunnel(fixture.address())) {
       verify(succeeds, () -> proxyGet(client, fixture.url(), null));
+      try (var negotiating = new ProxiedHttpClientFactory(60000, 3000, 1000, trust, "HTTP_2")) {
+        // The JDK HTTPS fixture only speaks HTTP/1.1. ALPN fallback must still enforce TLS.
+        verify(succeeds, () -> {
+          try (var result = fetcher(negotiating).fetch(HttpRemoteFetcher.Request.get(fixture.url()))) {
+            assertEquals(200, result.status());
+            assertArrayEquals(CONTENT, result.body().readAllBytes());
+          }
+        });
+      }
       verify(succeeds, () -> proxyGet(client, fixture.url(), new OutboundProxyConfig(
           OutboundProxyConfig.Type.HTTP, "127.0.0.1", proxy.port(), null, null)));
       verify(succeeds, () -> proxyGet(client, fixture.url(), new OutboundProxyConfig(
@@ -227,7 +407,7 @@ class OutboundTlsIntegrationTest {
     return new Identity(keys, new JcaX509CertificateConverter().getCertificate(builder.build(signer)));
   }
 
-  private static Fixture fixture(Identity identity) throws Exception {
+  private static SSLContext serverContext(Identity identity) throws Exception {
     KeyStore keys = KeyStore.getInstance("PKCS12");
     keys.load(null, null);
     keys.setKeyEntry("server", identity.keys().getPrivate(), "test".toCharArray(),
@@ -236,6 +416,11 @@ class OutboundTlsIntegrationTest {
     managers.init(keys, "test".toCharArray());
     SSLContext context = SSLContext.getInstance("TLS");
     context.init(managers.getKeyManagers(), null, null);
+    return context;
+  }
+
+  private static Fixture fixture(Identity identity) throws Exception {
+    SSLContext context = serverContext(identity);
     HttpsServer server = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.setHttpsConfigurator(new HttpsConfigurator(context));
     server.createContext("/", exchange -> {

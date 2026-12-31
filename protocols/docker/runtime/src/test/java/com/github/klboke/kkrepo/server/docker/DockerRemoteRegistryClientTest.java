@@ -153,7 +153,7 @@ class DockerRemoteRegistryClientTest {
     when(blob.headers()).thenReturn(Map.of());
     when(blob.body()).thenReturn(new ByteArrayInputStream("layer".getBytes(StandardCharsets.UTF_8)));
     var headers = org.mockito.ArgumentCaptor.forClass(Map.class);
-    when(transport.execute(anyString(), nullable(OutboundProxyConfig.class), eq("GET"),
+    when(transport.executeRepositoryRead(anyString(), nullable(OutboundProxyConfig.class), eq("GET"),
         any(OutboundRequestPolicy.ResolvedHttpTarget.class), headers.capture(), anyLong()))
         .thenReturn(redirect, blob);
     var runtime = mock(RepositoryRuntime.class);
@@ -185,7 +185,7 @@ class DockerRemoteRegistryClientTest {
     var redirect = mock(ProxiedHttpClientFactory.ProxiedResponse.class);
     when(redirect.status()).thenReturn(302);
     when(redirect.header("Location")).thenReturn("http://changing.example.org/blob");
-    when(transport.execute(anyString(), nullable(OutboundProxyConfig.class), eq("GET"),
+    when(transport.executeRepositoryRead(anyString(), nullable(OutboundProxyConfig.class), eq("GET"),
         any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), anyLong())).thenReturn(redirect);
     var runtime = mock(RepositoryRuntime.class);
     when(runtime.name()).thenReturn("docker-proxy");
@@ -196,7 +196,7 @@ class DockerRemoteRegistryClientTest {
     var client = new DockerRemoteRegistryClient(null, policy, null, true, 300, null, transport);
     assertThrows(SecurityValidationException.class,
         () -> client.get(runtime, "library/test/blobs/sha256:abc", "application/octet-stream"));
-    org.mockito.Mockito.verify(transport).execute(anyString(), nullable(OutboundProxyConfig.class), eq("GET"),
+    org.mockito.Mockito.verify(transport).executeRepositoryRead(anyString(), nullable(OutboundProxyConfig.class), eq("GET"),
         any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), anyLong());
   }
 
@@ -212,7 +212,7 @@ class DockerRemoteRegistryClientTest {
     var redirect = mock(ProxiedHttpClientFactory.ProxiedResponse.class);
     when(redirect.status()).thenReturn(307);
     when(redirect.header("Location")).thenReturn("https://cdn.example/blob?signature=secret");
-    when(transport.execute(anyString(), nullable(OutboundProxyConfig.class), eq("GET"),
+    when(transport.executeRepositoryRead(anyString(), nullable(OutboundProxyConfig.class), eq("GET"),
         any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), anyLong())).thenReturn(redirect);
     var runtime = mock(RepositoryRuntime.class);
     when(runtime.name()).thenReturn("docker-proxy");
@@ -223,7 +223,7 @@ class DockerRemoteRegistryClientTest {
     var error = assertThrows(IOException.class,
         () -> client.get(runtime, "library/test/blobs/sha256:abc", "application/octet-stream"));
     assertEquals("Too many redirects fetching Docker remote from cdn.example", error.getMessage());
-    org.mockito.Mockito.verify(transport, org.mockito.Mockito.times(6)).execute(
+    org.mockito.Mockito.verify(transport, org.mockito.Mockito.times(6)).executeRepositoryRead(
         anyString(), nullable(OutboundProxyConfig.class), eq("GET"),
         any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), anyLong());
     org.mockito.Mockito.verify(redirect, org.mockito.Mockito.times(6)).close();
@@ -479,7 +479,7 @@ class DockerRemoteRegistryClientTest {
   void directHttpToHttpsUpgradeUsesPinnedTransportAndPreservesCredentials() throws Exception {
     ProxiedHttpClientFactory transport = mock(ProxiedHttpClientFactory.class);
     List<TransportCall> calls = new ArrayList<>();
-    when(transport.execute(
+    when(transport.executeRepositoryRead(
         anyString(),
         nullable(OutboundProxyConfig.class),
         eq("GET"),

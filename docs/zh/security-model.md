@@ -266,6 +266,18 @@ Nexus 兼容 API 没有出站代理模式字段。通过该 API 创建代理仓�
 代理视为可信出站边界：kkrepo 默认仍会拒绝显式私网 IP 和仅限本地的域名，但无法检查代理内部 DNS
 最终返回的 IP。除非业务明确需要，代理侧应拒绝 loopback、私网、link-local 和云 metadata 目标。
 
+### 回源下载使用 HTTP/2
+
+仓库回源默认使用 HTTP/1.1。要启用 HTTP/2，在各副本设置
+`kkrepo.proxy.remote-http-version=HTTP_2` 或环境变量
+`KKREPO_PROXY_REMOTE_HTTP_VERSION=HTTP_2`，然后重启对应副本。之前版本会忽略这个配置。
+直连 HTTPS 上游的 GET 和 HEAD 请求（包括 Docker Registry 读取）会通过
+[ALPN](https://www.rfc-editor.org/rfc/rfc9113.html#section-3.2) 协商协议。上游未选择 HTTP/2 时，继续使用 HTTP/1.1。
+
+每次重定向都会重新检查出站策略。连接固定到策略允许的 IP，TLS 和请求仍使用原始主机名，
+证书校验和[自定义 CA](outbound-tls.md) 继续生效。明文 HTTP、经 HTTP 或 SOCKS 代理的请求、
+NTLM 和带请求体的请求仍使用 HTTP/1.1。此配置不改变客户端与 kkRepo 之间的协议。
+
 ## 审计日志
 
 安全敏感动作应记录到 `security_audit_log`，包括用户、角色、权限、realm、token 等管理变更。

@@ -192,9 +192,14 @@ class RawRepositoryBlackBoxCompatibilityTest {
       assert2xx("reference proxy GET", referenceProxy);
       assert2xx("kkrepo proxy GET", candidateProxy);
       assertArrayEquals(referenceProxy.body(), candidateProxy.body(), "proxy GET body");
-      assertSameStatus("proxy HEAD",
-          head(config.nexusProxy(), config.proxyProbePath()),
-          head(config.nexusPlusProxy(), config.proxyProbePath()));
+      Exchange referenceHead = head(config.nexusProxy(), config.proxyProbePath());
+      Exchange candidateHead = head(config.nexusPlusProxy(), config.proxyProbePath());
+      assertSameStatus("proxy HEAD", referenceHead, candidateHead);
+      assertEquals(0, candidateHead.body().length, "proxy HEAD body");
+      referenceHead.contentLength().ifPresent(length -> {
+        assertEquals(length, candidateHead.contentLength().orElseThrow(), "proxy HEAD Content-Length");
+        assertEquals(Long.parseLong(length), candidateProxy.body().length, "proxy GET bytes");
+      });
 
       Exchange referenceDelete = delete(config.nexusHosted(), fixture.path());
       Exchange candidateDelete = delete(config.nexusPlusHosted(), fixture.path());
