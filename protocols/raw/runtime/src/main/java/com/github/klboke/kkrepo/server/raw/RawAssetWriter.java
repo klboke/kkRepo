@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.blob.BlobTransactionCleanup;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
@@ -29,6 +30,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -843,6 +845,12 @@ class RawAssetWriter {
     };
   }
 
+  static boolean isNugetPackage(RepositoryRuntime runtime, String path) {
+    if (runtime.format() != RepositoryFormat.NUGET || !runtime.isProxy()) return false;
+    String lower = path.toLowerCase(Locale.ROOT);
+    return lower.endsWith(".nupkg") || lower.endsWith(".snupkg");
+  }
+
   private DigestedUpload uploadWithDigests(
       RepositoryRuntime runtime,
       BlobStorage storage,
@@ -856,6 +864,7 @@ class RawAssetWriter {
           UpstreamBodyReadException.wrap(body), storage, "kkrepo-raw-",
           BufferedUpload.Checksums.WITH_SHA512);
       tmp = buffered.file();
+      if (isNugetPackage(runtime, path)) PackageIntegrity.checkZip(tmp);
       return uploadBuffered(runtime, storage, blobStoreId, path, buffered, extraBlobAttributes, tmp);
     } catch (RuntimeException | IOException e) {
       TempBlobFiles.deleteQuietly(tmp);

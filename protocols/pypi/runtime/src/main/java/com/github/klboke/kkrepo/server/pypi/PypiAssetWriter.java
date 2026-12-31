@@ -17,6 +17,7 @@ import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.blob.BlobTransactionCleanup;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
@@ -111,7 +112,7 @@ class PypiAssetWriter {
     }
     return write(runtime, storage, blobStoreId, path, new ByteArrayInputStream(body), "text/html",
         kind, null, attrs, Map.of(), createdBy, createdByIp, keepResponseFile,
-        false, false, false);
+        false, false, false, null);
   }
 
   Stored write(
@@ -146,8 +147,17 @@ class PypiAssetWriter {
       String createdByIp,
       boolean keepResponseFile) {
     return write(runtime, storage, blobStoreId, path, body, contentType, kind, coordinate,
+        assetAttributes, extraBlobAttributes, createdBy, createdByIp, keepResponseFile, null);
+  }
+
+  Stored write(
+      RepositoryRuntime runtime, BlobStorage storage, long blobStoreId, String path,
+      InputStream body, String contentType, String kind, PackageCoordinate coordinate,
+      Map<String, Object> assetAttributes, Map<String, String> extraBlobAttributes,
+      String createdBy, String createdByIp, boolean keepResponseFile, PackageIntegrity.Digest expected) {
+    return write(runtime, storage, blobStoreId, path, body, contentType, kind, coordinate,
         assetAttributes, extraBlobAttributes, createdBy, createdByIp, keepResponseFile,
-        true, true, true);
+        true, true, true, expected);
   }
 
   private Stored write(
@@ -166,8 +176,9 @@ class PypiAssetWriter {
       boolean keepResponseFile,
       boolean notifySimpleIndexCaches,
       boolean notifyGroupMemberCache,
-      boolean indexBrowseNode) {
-    DigestedUpload upload = uploadWithDigests(runtime, storage, blobStoreId, path, body, extraBlobAttributes);
+      boolean indexBrowseNode,
+      PackageIntegrity.Digest expected) {
+    DigestedUpload upload = uploadWithDigests(runtime, storage, blobStoreId, path, body, extraBlobAttributes, expected);
     try {
       Stored stored = executePersist(
           "Persist PyPI asset " + runtime.name() + "/" + path,
@@ -417,7 +428,8 @@ class PypiAssetWriter {
       long blobStoreId,
       String path,
       InputStream body,
-      Map<String, String> extraBlobAttributes) {
+      Map<String, String> extraBlobAttributes,
+      PackageIntegrity.Digest expected) {
     Path tmp = null;
     try {
       BufferedUpload buffered = BufferedUpload.create(
@@ -425,6 +437,7 @@ class PypiAssetWriter {
           BufferedUpload.Checksums.WITH_SHA512);
       tmp = buffered.file();
       BufferedUpload.Digests computed = buffered.digests();
+      if (expected != null) expected.verify(computed);
       Digests digests = new Digests(computed.md5(), computed.sha1(), computed.sha256(),
           computed.sha512(), computed.size());
       String sha256Hex = digests.sha256();

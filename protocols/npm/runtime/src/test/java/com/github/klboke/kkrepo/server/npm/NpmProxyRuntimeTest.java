@@ -31,6 +31,7 @@ import com.github.klboke.kkrepo.protocol.npm.NpmMinimumReleaseAge;
 import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -57,6 +58,22 @@ class NpmProxyRuntimeTest {
   private static final NpmPackageId PACKAGE = NpmPackageId.parse("demo");
   private static final String TARBALL = "demo-1.0.0.tgz";
   private static final String TARBALL_PATH = "demo/-/" + TARBALL;
+
+  @Test
+  void invalidTarballLeavesTheCachedVersionAvailableForRetry() throws Exception {
+    Fixture f = fixture();
+    RepositoryRuntime runtime = runtime(1, 7L);
+    var stale = snapshot(TARBALL_PATH, Instant.EPOCH, "tarball", Map.of());
+    when(f.cache.find(eq(10L), eq(TARBALL_PATH), any())).thenReturn(Optional.empty(), Optional.of(stale));
+    when(f.fetcher.fetchWithBodyRetry(any(), eq(TARBALL_PATH), any()))
+        .thenThrow(PackageIntegrity.InvalidPackage.class);
+    var fallback = RepositoryResponse.noBody(200);
+    when(f.hosted.getTarball(runtime, PACKAGE, TARBALL, true)).thenReturn(fallback);
+    assertThrows(NpmExceptions.BadUpstreamException.class,
+        () -> f.service.getTarball(runtime, PACKAGE, TARBALL, true));
+    assertEquals(fallback, f.service.getTarball(runtime, PACKAGE, TARBALL, true));
+    verify(f.assetDao, never()).touchAssetLastUpdated(eq(stale.assetId()), any());
+  }
 
   @Test
   void manualBlockServesPackageAndTarballFromLocalStorageWithoutFailureAccounting() throws Exception {
@@ -444,7 +461,7 @@ class NpmProxyRuntimeTest {
         eq(runtime), eq(fixture.storage), eq(7L), eq(PACKAGE), eq("1.0.0"), eq(TARBALL),
         any(), eq("application/octet-stream"), eq("proxy"), isNull(),
         eq(Map.of("remoteEtag", "tar", "npmTarballSourceUrlHash",
-            sourceHash("https://registry.npmjs.org/" + TARBALL_PATH))), eq(false)))
+            sourceHash("https://registry.npmjs.org/" + TARBALL_PATH))), eq(false), any()))
         .thenReturn(stored(TARBALL_PATH, "tarball", "application/octet-stream"));
 
     RepositoryResponse response = fixture.service.getTarball(runtime, PACKAGE, TARBALL, true);
@@ -713,7 +730,7 @@ class NpmProxyRuntimeTest {
           "1.0.0", Map.of("dist", Map.of("tarball", expired))))));
       when(fixture.registry.forBlobStoreId(7L)).thenReturn(fixture.storage);
       when(fixture.writer.writeTarball(eq(runtime), any(), eq(7L), eq(PACKAGE), anyString(), eq(TARBALL),
-          any(), any(), eq("proxy"), isNull(), any(), eq(false)))
+          any(), any(), eq("proxy"), isNull(), any(), eq(false), any()))
           .thenReturn(stored(TARBALL_PATH, "tarball", "application/octet-stream"));
       if (status == -1) when(fixture.proxyStateDao.isBlocked(eq(10L), any())).thenReturn(false, true);
       doAnswer(invocation -> {
@@ -746,7 +763,7 @@ class NpmProxyRuntimeTest {
           "versions", Map.of("1.0.0", Map.of("dist", Map.of("tarball", expired))))));
       when(fixture.registry.forBlobStoreId(7L)).thenReturn(fixture.storage);
       when(fixture.writer.writeTarball(eq(runtime), any(), eq(7L), eq(PACKAGE), anyString(), eq(TARBALL),
-          any(), any(), eq("proxy"), isNull(), any(), eq(false)))
+          any(), any(), eq("proxy"), isNull(), any(), eq(false), any()))
           .thenReturn(stored(TARBALL_PATH, "tarball", "application/octet-stream"));
       doAnswer(invocation -> {
         HttpRemoteFetcher.Request request = invocation.getArgument(0);
@@ -771,7 +788,7 @@ class NpmProxyRuntimeTest {
       when(fixture.cache.find(eq(10L), eq("demo"), any())).thenReturn(Optional.empty());
       when(fixture.registry.forBlobStoreId(7L)).thenReturn(fixture.storage);
       when(fixture.writer.writeTarball(eq(runtime), any(), eq(7L), eq(PACKAGE), anyString(), eq(TARBALL),
-          any(), any(), eq("proxy"), isNull(), any(), eq(false)))
+          any(), any(), eq("proxy"), isNull(), any(), eq(false), any()))
           .thenReturn(stored(TARBALL_PATH, "tarball", "application/octet-stream"));
       doAnswer(invocation -> {
         HttpRemoteFetcher.Request request = invocation.getArgument(0);
@@ -800,7 +817,7 @@ class NpmProxyRuntimeTest {
         when(fixture.cache.find(eq(10L), anyString(), any())).thenReturn(Optional.empty());
         when(fixture.registry.forBlobStoreId(7L)).thenReturn(fixture.storage);
         when(fixture.writer.writeTarball(eq(runtime), any(), eq(7L), eq(path.packageId()),
-            anyString(), eq(path.readTarballName()), any(), any(), eq("proxy"), isNull(), any(), eq(!headOnly)))
+            anyString(), eq(path.readTarballName()), any(), any(), eq("proxy"), isNull(), any(), eq(!headOnly), any()))
             .thenReturn(stored(path.assetPath(), "tarball", "application/octet-stream"));
         doAnswer(invocation -> {
           HttpRemoteFetcher.Request request = invocation.getArgument(0);

@@ -27,6 +27,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -55,6 +56,20 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 class RawAssetWriterTest {
   private static final String PATH = "docs/file.txt";
+
+  @Test
+  void nugetProxyRejectsBrokenArchivesBeforeBlobStorage() {
+    var runtime = new RepositoryRuntime(
+        1L, "nuget", RepositoryFormat.NUGET, RepositoryType.PROXY, "nuget-proxy", true, 1L,
+        null, null, null, true, "https://example.org/", 60, 60, true, null, List.of());
+    Fixture fixture = fixture();
+    for (String path : List.of("flat/demo.1.0.0.nupkg", "flat/demo.1.0.0.SNUPKG")) {
+      assertThrows(PackageIntegrity.InvalidPackage.class, () -> fixture.writer.write(
+          runtime, fixture.storage, 1L, path, new ByteArrayInputStream(new byte[] {80, 75, 3, 4}),
+          null, Map.of(), "proxy", null, true));
+    }
+    verify(fixture.storage, never()).putFile(anyString(), anyString(), any(), anyString());
+  }
 
   @Test
   void preparedUploadSeparatesStorageFromTransactionAndProtectsCommittedReferences(@TempDir Path directory)

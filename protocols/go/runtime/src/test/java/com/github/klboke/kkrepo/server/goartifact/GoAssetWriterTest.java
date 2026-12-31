@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.goartifact;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -24,25 +25,54 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.CannotAcquireLockException;
 
 class GoAssetWriterTest {
   private static final String PATH = "example.com/acme/demo/@v/v1.2.3.zip";
+
+  private static final byte[] ARCHIVE = moduleZip();
+
+  private static byte[] moduleZip() {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (var zip = new ZipOutputStream(bytes)) {
+      zip.putNextEntry(new ZipEntry("example.com/acme/demo@v1.2.3/go.mod"));
+      zip.write("module example.com/acme/demo".getBytes(StandardCharsets.UTF_8));
+    } catch (IOException e) {
+      throw new AssertionError(e);
+    }
+    return bytes.toByteArray();
+  }
+
+  @Test
+  void truncatedDirectoryFailsBeforeBlobReuseOrUpload() {
+    Fixture fixture = fixture();
+    byte[] truncated = Arrays.copyOf(ARCHIVE, ARCHIVE.length - 22);
+    assertThrows(PackageIntegrity.InvalidPackage.class, () -> fixture.writer.write(
+        runtime(), fixture.storage, 7L, GoPath.parse(PATH), new ByteArrayInputStream(truncated), Map.of()));
+    verify(fixture.assetDao, never()).findReusableBlobBySha256(anyLong(), anyString(), anyLong());
+    verify(fixture.storage, never()).putFile(anyString(), anyString(), any(), anyString());
+  }
 
   @Test
   void writesNewComponentAssetAndKeepsResponseBody() throws Exception {
@@ -54,13 +84,12 @@ class GoAssetWriterTest {
 
     GoAssetWriter.Stored stored = fixture.writer.write(
         runtime(), fixture.storage, 7L, GoPath.parse(PATH),
-        new ByteArrayInputStream("archive".getBytes(StandardCharsets.UTF_8)), Map.of(), true);
+        new ByteArrayInputStream(ARCHIVE), Map.of(), true);
 
     assertEquals(11L, stored.asset().id());
     assertEquals("example.com/acme/demo", stored.asset().attributes().get("module"));
     assertEquals("v1.2.3", stored.asset().attributes().get("version"));
-    assertEquals("archive",
-        new String(stored.openBody().readAllBytes(), StandardCharsets.UTF_8));
+    assertArrayEquals(ARCHIVE, stored.openBody().readAllBytes());
     verify(fixture.componentDao).upsertReturningId(any());
     verify(fixture.browseNodeDao).upsertPathAncestors(10L, PATH, 11L, 3L);
     verify(fixture.cache).evictAfterCommit(10L, PATH);
@@ -76,12 +105,12 @@ class GoAssetWriterTest {
 
     GoAssetWriter.Stored stored = fixture.writer.write(
         runtime(), fixture.storage, 7L, GoPath.parse(PATH),
-        new ByteArrayInputStream("archive".getBytes(StandardCharsets.UTF_8)), Map.of());
+        new ByteArrayInputStream(ARCHIVE), Map.of());
 
     assertEquals(2L, stored.asset().assetBlobId());
     verify(fixture.assetDao).updateAssetBlobBindingAndMetadata(
         eq(11L), eq(3L), eq(2L), eq("PACKAGE"), eq("application/zip"),
-        eq(7L), any(Instant.class), any());
+        eq((long) ARCHIVE.length), any(Instant.class), any());
     verify(fixture.assetDao).markBlobDeletedIfUnreferenced(99L, "asset replaced");
   }
 
@@ -97,11 +126,11 @@ class GoAssetWriterTest {
 
     GoAssetWriter.Stored stored = fixture.writer.write(
         runtime(), fixture.storage, 7L, GoPath.parse(PATH),
-        new ByteArrayInputStream("archive".getBytes(StandardCharsets.UTF_8)), Map.of());
+        new ByteArrayInputStream(ARCHIVE), Map.of());
 
     assertEquals(12L, stored.asset().id());
     verify(fixture.assetDao).updateAssetBlobBindingAndMetadata(
-        eq(12L), eq(3L), eq(2L), anyString(), anyString(), eq(7L), any(), any());
+        eq(12L), eq(3L), eq(2L), anyString(), anyString(), eq((long) ARCHIVE.length), any(), any());
     verify(fixture.assetDao).markBlobDeletedIfUnreferenced(88L, "asset replaced");
   }
 
@@ -109,7 +138,7 @@ class GoAssetWriterTest {
   void reusesExistingBlobWithoutUploadingAndRecoversDeletedBlobForRemoteAttributes() {
     Fixture reusable = fixture();
     AssetBlobRecord blob = blob(5L, "object");
-    when(reusable.assetDao.findReusableBlobBySha256(eq(7L), anyString(), eq(7L)))
+    when(reusable.assetDao.findReusableBlobBySha256(eq(7L), anyString(), eq((long) ARCHIVE.length)))
         .thenReturn(Optional.of(blob));
     when(reusable.assetDao.findAssetByPath(10L, PATH)).thenReturn(Optional.empty());
     when(reusable.componentDao.upsertReturningId(any())).thenReturn(3L);
@@ -117,7 +146,7 @@ class GoAssetWriterTest {
 
     GoAssetWriter.Stored reused = reusable.writer.write(
         runtime(), reusable.storage, 7L, GoPath.parse(PATH),
-        new ByteArrayInputStream("archive".getBytes(StandardCharsets.UTF_8)), Map.of());
+        new ByteArrayInputStream(ARCHIVE), Map.of());
     assertEquals(5L, reused.blob().id());
     verify(reusable.storage, never()).putFile(anyString(), anyString(), any(), anyString());
 
@@ -125,7 +154,7 @@ class GoAssetWriterTest {
     BlobReference uploaded = new BlobReference("bucket", "uploaded", "sha256", 7L);
     when(recovered.storage.putFile(eq("go"), eq(PATH), any(Path.class), anyString()))
         .thenReturn(uploaded);
-    when(recovered.assetDao.recoverDeletedBlobBySha256(eq(7L), anyString(), eq(7L)))
+    when(recovered.assetDao.recoverDeletedBlobBySha256(eq(7L), anyString(), eq((long) ARCHIVE.length)))
         .thenReturn(Optional.of(blob));
     when(recovered.assetDao.findAssetByPath(10L, PATH)).thenReturn(Optional.empty());
     when(recovered.componentDao.upsertReturningId(any())).thenReturn(3L);
@@ -134,7 +163,7 @@ class GoAssetWriterTest {
 
     GoAssetWriter.Stored restored = recovered.writer.write(
         runtime(), recovered.storage, 7L, GoPath.parse(PATH),
-        new ByteArrayInputStream("archive".getBytes(StandardCharsets.UTF_8)),
+        new ByteArrayInputStream(ARCHIVE),
         Map.of("remoteEtag", "etag"));
 
     assertEquals("etag", restored.blob().attributes().get("remoteEtag"));
@@ -146,7 +175,7 @@ class GoAssetWriterTest {
   void cleansUploadedBlobWhenMetadataPersistenceFails() {
     Fixture fixture = fixture();
     BlobReference uploaded = new BlobReference("bucket", "uploaded", "sha256", 7L);
-    when(fixture.assetDao.findReusableBlobBySha256(eq(7L), anyString(), eq(7L)))
+    when(fixture.assetDao.findReusableBlobBySha256(eq(7L), anyString(), eq((long) ARCHIVE.length)))
         .thenReturn(Optional.empty());
     when(fixture.storage.putFile(eq("go"), eq(PATH), any(Path.class), anyString()))
         .thenReturn(uploaded);
@@ -157,7 +186,7 @@ class GoAssetWriterTest {
 
     assertThrows(IllegalStateException.class, () -> fixture.writer.write(
         runtime(), fixture.storage, 7L, GoPath.parse(PATH),
-        new ByteArrayInputStream("archive".getBytes(StandardCharsets.UTF_8)), Map.of()));
+        new ByteArrayInputStream(ARCHIVE), Map.of()));
 
     verify(fixture.storage).delete(uploaded);
   }
@@ -256,7 +285,7 @@ class GoAssetWriterTest {
 
     GoAssetWriter.Stored stored = writer.write(
         runtime(), storage, 7L, GoPath.parse(PATH),
-        new ByteArrayInputStream("archive".getBytes(StandardCharsets.UTF_8)), Map.of());
+        new ByteArrayInputStream(ARCHIVE), Map.of());
 
     assertEquals(42L, stored.asset().id());
     verify(browseNodeDao, times(2)).upsertPathAncestors(

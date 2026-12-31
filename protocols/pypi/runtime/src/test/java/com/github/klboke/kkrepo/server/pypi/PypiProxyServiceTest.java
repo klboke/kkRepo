@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.pypi;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -31,6 +32,7 @@ import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.protocol.pypi.PypiPaths;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
@@ -49,6 +51,49 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
 class PypiProxyServiceTest {
+  private static final String WHEEL_SHA256 = "ba59926159d2aa256eb8739b8da7e2b574b960e1202c6d624cbe981cef996c91";
+  @Test
+  void usesJsonIndexHashForRefreshAndKeepsTheCachedWheelOnMismatch() throws Exception {
+    Fixture f = fixture();
+    var runtime = runtime(1, 7L);
+    String path = "packages/demo/1.0.0/demo-1.0.0.whl";
+    var stale = snapshot(path, Instant.EPOCH, Map.of());
+    when(f.cache.find(eq(10L), eq(path), any())).thenReturn(Optional.empty(), Optional.of(stale));
+    when(f.registry.forBlobStoreId(7L)).thenReturn(f.storage);
+    String json = """
+        {"files":[{"filename":"demo-1.0.0.whl","url":"../../files/demo-1.0.0.whl",
+          "hashes":{"sha256":"%s"}}]}
+        """.formatted(WHEEL_SHA256);
+    doAnswer(call -> {
+      HttpRemoteFetcher.ResultHandler<?> handler = call.getArgument(2);
+      boolean index = call.<String>getArgument(1).startsWith("simple/");
+      return handler.handle(new HttpRemoteFetcher.Result(200,
+          Map.of("Content-Type", index ? "application/vnd.pypi.simple.v1+json" : "application/zip"),
+          new ByteArrayInputStream((index ? json : "corrupt").getBytes(StandardCharsets.UTF_8))));
+    }).when(f.fetcher).fetchWithBodyRetry(any(), anyString(), any());
+    when(f.writer.write(eq(runtime), any(), eq(7L), eq(path), any(), any(), eq("package"),
+        any(), any(), any(), any(), any(), eq(false), eq(PackageIntegrity.sha256(WHEEL_SHA256))))
+        .thenThrow(PackageIntegrity.InvalidPackage.class);
+    var fallback = RepositoryResponse.noBody(200);
+    when(f.reader.serveSnapshot(stale, true, path)).thenReturn(fallback);
+    assertThrows(PypiExceptions.BadUpstreamException.class, () -> f.service.getPackage(runtime, path, true));
+    assertEquals(fallback, f.service.getPackage(runtime, path, true));
+    verify(f.assetDao, never()).touchAssetLastUpdated(eq(stale.assetId()), any());
+  }
+
+  @Test
+  void distributionHashIsSeparateFromSignedUrlsAndDetachedSignatures() {
+    var base = java.net.URI.create("https://pypi.example/simple/demo/");
+    String href = "../../files/demo.whl?token=abc#sha256=" + WHEEL_SHA256;
+    var wheel = PypiProxyService.download(base, href, false);
+    assertEquals("https://pypi.example/files/demo.whl?token=abc", wheel.url());
+    assertEquals(PackageIntegrity.sha256(WHEEL_SHA256), wheel.digest());
+    var signature = PypiProxyService.download(base, href, true);
+    assertEquals("https://pypi.example/files/demo.whl.asc?token=abc", signature.url());
+    assertNull(signature.digest());
+    assertNull(PypiProxyService.download(base, "demo.whl", false).digest());
+  }
+
   @Test
   void manualBlockServesStaleProjectAndPackageWithoutChangingRemoteState() throws Exception {
     var fixture = fixture();
@@ -269,10 +314,10 @@ class PypiProxyServiceTest {
         return handler.handle(new HttpRemoteFetcher.Result(
             200, Map.of(),
             new ByteArrayInputStream("""
-                <a href="https://download-r2.pytorch.org/whl/cpu/torch-2.7.0.whl#sha256=abc">
+                <a href="https://download-r2.pytorch.org/whl/cpu/torch-2.7.0.whl#sha256=%s">
                   torch-2.7.0.whl
                 </a>
-                """.getBytes(StandardCharsets.UTF_8))));
+                """.formatted(WHEEL_SHA256).getBytes(StandardCharsets.UTF_8))));
       }
       packageUrl.set(request.url());
       return handler.handle(new HttpRemoteFetcher.Result(
@@ -282,7 +327,7 @@ class PypiProxyServiceTest {
     when(fixture.writer.write(
         eq(runtime), eq(fixture.storage), eq(7L), eq(packagePath), any(),
         eq("application/zip"), eq("package"), any(), any(), any(),
-        eq("proxy"), isNull(), eq(false)))
+        eq("proxy"), isNull(), eq(false), eq(PackageIntegrity.sha256(WHEEL_SHA256))))
         .thenReturn(stored(packagePath, "application/zip"));
 
     assertEquals(200, fixture.service.getPackage(runtime, packagePath, true).status());
@@ -308,8 +353,8 @@ class PypiProxyServiceTest {
         return handler.handle(new HttpRemoteFetcher.Result(
             200, Map.of(),
             new ByteArrayInputStream("""
-                <a href="../../files/demo-1.0.0.whl#sha256=abc">demo-1.0.0.whl</a>
-                """.getBytes(StandardCharsets.UTF_8))));
+                <a href="../../files/demo-1.0.0.whl#sha256=%s">demo-1.0.0.whl</a>
+                """.formatted(WHEEL_SHA256).getBytes(StandardCharsets.UTF_8))));
       }
       packageUrl.set(request.url());
       return handler.handle(new HttpRemoteFetcher.Result(
@@ -319,7 +364,7 @@ class PypiProxyServiceTest {
     when(fixture.writer.write(
         eq(runtime), eq(fixture.storage), eq(7L), eq(packagePath), any(),
         eq("application/zip"), eq("package"), any(), any(), any(),
-        eq("proxy"), isNull(), eq(false)))
+        eq("proxy"), isNull(), eq(false), eq(PackageIntegrity.sha256(WHEEL_SHA256))))
         .thenReturn(stored(packagePath, "application/zip"));
 
     assertEquals(200, fixture.service.getPackage(runtime, packagePath, true).status());
@@ -330,7 +375,7 @@ class PypiProxyServiceTest {
         eq("application/zip"), eq("package"),
         eq(new PypiAssetWriter.PackageCoordinate("demo", "demo", "1.0.0", null)),
         any(), eq(Map.of("remoteEtag", "wheel")),
-        eq("proxy"), isNull(), eq(false));
+        eq("proxy"), isNull(), eq(false), eq(PackageIntegrity.sha256(WHEEL_SHA256)));
   }
 
   @Test

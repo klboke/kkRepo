@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.goartifact;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -24,6 +25,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
+import com.github.klboke.kkrepo.server.cache.NexusCacheType;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -32,8 +37,10 @@ import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
+import com.github.klboke.kkrepo.server.support.InMemoryVersionWatermark;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
@@ -45,6 +52,73 @@ import org.junit.jupiter.api.Test;
 class GoProxyServiceTest {
   private static final String PATH = "example.com/acme/demo/@v/v1.2.3.mod";
   private static final String ZIP_PATH = "example.com/acme/demo/@v/v1.2.3.zip";
+
+  @Test
+  void invalidZipIsAPathFailureAndNeverMarksAnOldAssetFresh() throws Exception {
+    var f = fixture();
+    var runtime = runtime(1, 7L);
+    var stale = snapshot(ZIP_PATH, Instant.EPOCH, Map.of());
+    when(f.cache.find(eq(10L), eq(ZIP_PATH), any()))
+        .thenReturn(Optional.empty(), Optional.of(stale));
+    when(f.registry.forBlobStoreId(7L)).thenReturn(f.storage);
+    when(f.fetcher.fetchWithBodyRetry(any(), eq(ZIP_PATH), any()))
+        .thenThrow(PackageIntegrity.InvalidPackage.class);
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> f.service.get(runtime, ZIP_PATH, true));
+    assertEquals(200, f.service.get(runtime, ZIP_PATH, true).status());
+    verify(f.proxyStateDao, never()).recordFailure(anyLong(), anyLong(), anyString(), any());
+    verify(f.assetDao, never()).touchAssetLastUpdated(anyLong(), any());
+  }
+
+  @Test
+  void explicitInvalidationOverridesInfiniteTtlAndCannotRevalidateACorruptLegacyZip() throws Exception {
+    var f = fixture();
+    var runtime = runtime(-1, 7L);
+    var tokens = new NexusLikeCacheController(new InMemoryVersionWatermark(), 60);
+    f.service.setTokens(tokens);
+    var legacy = snapshot(ZIP_PATH, Instant.EPOCH, Map.of("remoteEtag", "old",
+        "remoteLastModified", "2025-01-01T00:00:00Z"));
+    when(f.cache.find(eq(10L), eq(ZIP_PATH), any())).thenReturn(Optional.of(legacy));
+    when(f.registry.forBlobStoreId(7L)).thenReturn(f.storage);
+    assertEquals(200, f.service.get(runtime, ZIP_PATH, true).status());
+    verifyNoInteractions(f.fetcher);
+
+    tokens.invalidate(10L, NexusCacheType.CONTENT);
+    String beforeIo = tokens.currentContentToken(10L);
+    doAnswer(call -> {
+      HttpRemoteFetcher.Request request = call.getArgument(0);
+      assertNull(request.etag());
+      assertNull(request.lastModified());
+      tokens.invalidate(10L, NexusCacheType.CONTENT);
+      HttpRemoteFetcher.ResultHandler<?> handler = call.getArgument(2);
+      return handler.handle(new HttpRemoteFetcher.Result(200, Map.of(), InputStream.nullInputStream()));
+    }).when(f.fetcher).fetchWithBodyRetry(any(), eq(ZIP_PATH), any());
+    when(f.writer.write(eq(runtime), any(), eq(7L), any(), any(), any(), eq(false), any()))
+        .thenReturn(stored(ZIP_PATH, Map.of()));
+    assertEquals(200, f.service.get(runtime, ZIP_PATH, true).status());
+    var capture = org.mockito.ArgumentCaptor.forClass(NexusLikeCacheInfo.class);
+    verify(f.writer).write(eq(runtime), any(), eq(7L), any(), any(), any(), eq(false), capture.capture());
+    assertEquals(beforeIo, capture.getValue().cacheToken());
+    assertEquals(NexusCacheType.CONTENT, capture.getValue().type());
+  }
+
+  @Test
+  void normalExpiryStillUsesConditionalMetadataAndPersistsItsVerification() throws Exception {
+    var f = fixture();
+    var runtime = runtime(0, 7L);
+    f.service.setTokens(new NexusLikeCacheController(new InMemoryVersionWatermark(), 60));
+    when(f.cache.find(eq(10L), eq(PATH), any()))
+        .thenReturn(Optional.of(snapshot(PATH, Instant.EPOCH, Map.of("remoteEtag", "prior"))));
+    when(f.registry.forBlobStoreId(7L)).thenReturn(f.storage);
+    respond(f.fetcher, new HttpRemoteFetcher.Result(304, Map.of(), InputStream.nullInputStream()));
+    assertEquals(200, f.service.get(runtime, PATH, true).status());
+    var request = org.mockito.ArgumentCaptor.forClass(HttpRemoteFetcher.Request.class);
+    verify(f.fetcher).fetchWithBodyRetry(request.capture(), eq(PATH), any());
+    assertEquals("prior", request.getValue().etag());
+    verify(f.assetDao).touchAssetLastUpdatedAndAttributes(eq(1L), any(), org.mockito.ArgumentMatchers.argThat(
+        attrs -> NexusLikeCacheInfo.fromAttributes(attrs).orElseThrow().type() == NexusCacheType.METADATA));
+    verify(f.cache).touchVerified(eq(10L), eq(PATH), any(), any());
+  }
 
   @Test
   void manualBlockServesStaleAndDoesNotRecordAMissOrOutage() throws Exception {
@@ -145,7 +219,7 @@ class GoProxyServiceTest {
         "remoteEtag", "\"remote\"",
         "remoteLastModified", "2025-01-01T00:00:00Z"));
     when(fixture.writer.write(
-        eq(runtime), eq(fixture.storage), eq(7L), any(GoPath.class), any(), any(), eq(false)))
+        eq(runtime), eq(fixture.storage), eq(7L), any(GoPath.class), any(), any(), eq(false), any()))
         .thenReturn(stored);
 
     RepositoryResponse response = fixture.service.get(runtime, PATH, true);
