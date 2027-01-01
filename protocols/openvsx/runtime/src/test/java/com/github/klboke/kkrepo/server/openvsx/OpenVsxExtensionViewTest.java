@@ -132,4 +132,29 @@ class OpenVsxExtensionViewTest {
     return new ComponentRecord(1L, 1L, RepositoryFormat.OPENVSX, "acme", "demo", "1.0.0",
         "openvsx-extension", new byte[] {1}, attributes, updated);
   }
+
+  @Test
+  void galleryAssetTypesMapToTheRecordedMembersOrTheUsualNames() {
+    Map<String, String> usual = Map.of(
+        "Microsoft.VisualStudio.Services.Icons.Default", "extension/icon.png",
+        "Microsoft.VisualStudio.Services.Content.Details", "extension/README.md",
+        "Microsoft.VisualStudio.Services.Content.Changelog", "extension/CHANGELOG.md",
+        "Microsoft.VisualStudio.Services.Content.License", "extension/LICENSE",
+        "Microsoft.VisualStudio.Code.Manifest", "extension/package.json",
+        "Microsoft.VisualStudio.Services.VsixManifest", "extension.vsixmanifest",
+        "Microsoft.VisualStudio.Services.VsixSignature", "extension.vsixsignature",
+        "Unknown", "");
+    OpenVsxExtensionView plain = assets(Map.of(), Map.of());
+    usual.forEach((type, member) -> assertEquals(member, plain.assetMember(type)));
+    assertEquals("", plain.assetMember(null));
+    assertEquals("media/i.svg", assets(Map.of("icon", "media/i.svg"), Map.of())
+        .assetMember("Microsoft.VisualStudio.Services.Icons.Default"));
+    assertEquals("extension/readme.txt", assets(Map.of(), Map.of("readme", "extension/readme.txt"))
+        .assetMember("Microsoft.VisualStudio.Services.Content.Details"));
+  }
+
+  private static OpenVsxExtensionView assets(Map<String, Object> packageJson, Map<String, String> files) {
+    return new OpenVsxExtensionView("acme", "demo", "1.0.0", null, false, "demo.vsix", null, null,
+        packageJson, Instant.EPOCH, "path", 1, "s1", "s2", files);
+  }
 }

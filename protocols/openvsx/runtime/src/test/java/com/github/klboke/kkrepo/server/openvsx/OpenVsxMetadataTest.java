@@ -44,6 +44,39 @@ class OpenVsxMetadataTest {
   }
 
   @Test
+  void aUniversalPackageServesThePlatformsWithoutTheirOwnBuild() {
+    List<OpenVsxExtensionView> views = List.of(
+        view("1.0.0", null), view("1.0.0", "win32-x64"), view("2.0.0", "linux-x64"));
+    String api = "https://repo.test/openvsx/api/acme/demo/";
+
+    assertEquals(Map.of("2.0.0", api + "linux-x64/2.0.0", "1.0.0", api + "1.0.0"),
+        versions(views, "linux-x64"));
+    assertEquals(Map.of("1.0.0", api + "win32-x64/1.0.0"), versions(views, "win32-x64"));
+    assertEquals(Map.of("1.0.0", api + "1.0.0"), versions(views, "universal"));
+    assertEquals(3, metadata.versionReferencesJson(
+        "https://repo.test", "openvsx", views, 0, 10, null).get("totalSize"));
+    // Without a requested platform, the other versions stay on the platform of the shown build.
+    assertEquals(Map.of("2.0.0", api + "linux-x64/2.0.0", "1.0.0", api + "win32-x64/1.0.0"),
+        metadata.extensionJson("https://repo.test", "openvsx", views, views.get(1), null)
+            .get("allVersions"));
+  }
+
+  @Test
+  void platformSearchShowsTheExactBuildAndLinksToItsVersions() {
+    List<OpenVsxExtensionView> views = List.of(view("1.0.0", null), view("1.0.0", "linux-x64"));
+    Map<?, ?> entry = (Map<?, ?>) ((List<?>) metadata.searchJson("https://repo.test", "openvsx",
+        metadata.latestPerExtension(views, "linux-x64"), 0, 10, true, "linux-x64")
+        .get("extensions")).getFirst();
+    String api = "https://repo.test/openvsx/api/acme/demo/linux-x64/";
+    assertEquals(api + "1.0.0/file/acme.demo-1.0.0.vsix", ((Map<?, ?>) entry.get("files")).get("download"));
+    assertEquals(api + "version-references", entry.get("allVersionsUrl"));
+  }
+
+  private Object versions(List<OpenVsxExtensionView> views, String platform) {
+    return metadata.versionsJson("https://repo.test", "openvsx", views, 0, 10, platform).get("versions");
+  }
+
+  @Test
   void metadataPreservesTheUpstreamPublisherAndVerificationStatus() {
     OpenVsxExtensionView unverified = new OpenVsxExtensionView(
         "third", "example", "1.0.0", null, false, "third.example-1.0.0.vsix", null, null,
@@ -58,7 +91,7 @@ class OpenVsxMetadataTest {
         "third", List.of(unverified), "https://repo.test", "openvsx-proxy").get("verified"));
 
     Map<String, Object> search = metadata.searchJson(
-        "https://repo.test", "openvsx-proxy", List.of(unverified), 0, 10, false, List.of(unverified));
+        "https://repo.test", "openvsx-proxy", List.of(unverified), 0, 10, false, null);
     assertEquals(false, ((Map<?, ?>) ((List<?>) search.get("extensions")).get(0)).get("verified"));
 
     OpenVsxExtensionView verified = new OpenVsxExtensionView(
@@ -249,7 +282,7 @@ class OpenVsxMetadataTest {
 
     Map<String, Object> json = metadata.queryJson(
         "https://repo.test", "openvsx-hosted", List.of(acme, bravo), 0, 10,
-        List.of(acme, bravo));
+        List.of(acme, bravo), null);
 
     List<Map<String, Object>> extensions = (List<Map<String, Object>>) json.get("extensions");
     assertEquals(java.util.Set.of("1.0.0"),

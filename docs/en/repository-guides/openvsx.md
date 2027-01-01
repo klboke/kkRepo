@@ -9,7 +9,7 @@ through an editor configured with a custom gallery endpoint.
 
 | Use case | Recipe | Notes |
 | --- | --- | --- |
-| Private extensions | `openvsx-hosted` | Publish with a token; immutable extension/version/target-platform coordinates |
+| Private extensions | `openvsx-hosted` | The only type that accepts publication, with a token; immutable extension/version/target-platform coordinates |
 | Mirror `open-vsx.org` or another registry | `openvsx-proxy` | Metadata and VSIX files are cached with the repository metadata/content TTLs |
 | One URL for several registries | `openvsx-group` | Ordered members; the first online member wins each extension version |
 
@@ -58,7 +58,11 @@ VSIX files.
 
 ### Publish with `ovsx`
 
-Create an API key with domain `OpenVsxToken` (Administration → Security → API Keys) and publish:
+Publish to a hosted repository. Proxy and group repositories refuse publication with `405`; there is
+no group write target, so point `ovsx publish` at the hosted member.
+
+Create an API key with domain `OpenVsxToken` (Administration → Security → API Keys, or **My Token**
+in the Browse UI) and publish:
 
 ```bash
 ovsx publish \
@@ -86,9 +90,10 @@ field containing a `.vsix` file.
 ## Hosted behavior
 
 - The VSIX must contain `extension/package.json` with `publisher`, `name`, and `version`.
-- The filename identity is validated against the archive metadata; traversal entries, unsafe ZIP
-  paths, oversized `package.json` files, and archives larger than the configured maximum are
-  rejected.
+- The identity comes from the archive, never from the submitted file name. Traversal entries, unsafe
+  ZIP paths, oversized `package.json` files, unknown target platforms, and archives larger than the
+  configured maximum are rejected.
+- `verified` is `false`: kkRepo has no evidence of who owns a namespace.
 - Published extension/version/target-platform coordinates are immutable.
 - Metadata is generated from durable component rows. Rebuilding a browse/search index never changes
   the served extension identity.
@@ -108,6 +113,9 @@ field containing a `.vsix` file.
   `/<namespace>/<extension>/<version>/<file>.vsix`.
 - Extension metadata served by the proxy is rewritten so `files`, `namespaceUrl`, `reviewsUrl`, and
   `allVersions` point at the proxy repository.
+- The upstream publisher (`publishedBy`) and `verified` status are kept, also through a group. Without
+  upstream evidence, `verified` is `false`.
+- Packages for a target platform that kkRepo does not know are not listed.
 - If the upstream is unavailable, a fresh cached copy is served; otherwise the request fails with a
   protocol-appropriate error.
 
@@ -115,7 +123,11 @@ field containing a `.vsix` file.
 
 - Members are resolved in order; the first online member that contains an extension version wins.
 - Metadata is merged per extension/version/target-platform; group URLs replace member URLs.
-- VSIX and file requests are routed to the first member that can serve the path.
+- File requests use the same choice as the metadata: the exact target platform of any member comes
+  before the universal package of an earlier member.
+- A request for an explicit version is looked up in the upstream of each proxy member that does not
+  have its metadata yet.
+- A group is read-only: publish and delete return `405`.
 - Nested Open VSX groups are supported with cycle detection.
 
 ## Browse, search, cleanup, and scanning
@@ -130,8 +142,9 @@ field containing a `.vsix` file.
 
 - VSIX signature verification and publisher-key trust are not part of this implementation; the
   archive identity is validated, but the VSIX is not cryptographically verified.
-- Target-platform variants are represented as separate component versions. A metadata request for a
-  platform falls back to the universal VSIX when no exact match exists.
+- Target-platform variants are represented as separate component versions. Requests, version lists,
+  and searches for a platform only consider its own packages and the universal ones, which serve the
+  versions without a package for that platform.
 - The VS Code gallery response is a compatibility projection over kkrepo metadata. Marketplace
   review, rating, Q&A, and publisher social APIs are not implemented.
 - Open VSX trusted publishing, namespace ownership verification, and review workflows are outside

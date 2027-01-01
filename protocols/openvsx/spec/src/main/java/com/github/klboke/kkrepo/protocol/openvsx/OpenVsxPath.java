@@ -49,15 +49,6 @@ public record OpenVsxPath(
     return kind == Kind.PUBLISH;
   }
 
-  public boolean metadata() {
-    return switch (kind) {
-      case REGISTRY_VERSION, NAMESPACE, EXTENSION, EXTENSION_VERSIONS, VERSION_REFERENCES,
-          EXTENSION_VERSION, PLATFORM_EXTENSION, PLATFORM_VERSIONS, PLATFORM_VERSION_REFERENCES,
-          PLATFORM_VERSION, REVIEWS, SEARCH, QUERY, VSCODE_QUERY, VSCODE_LATEST -> true;
-      default -> false;
-    };
-  }
-
   public boolean file() {
     return kind == Kind.FILE || kind == Kind.PLATFORM_FILE
         || kind == Kind.VSCODE_VSPACKAGE || kind == Kind.VSCODE_ASSET

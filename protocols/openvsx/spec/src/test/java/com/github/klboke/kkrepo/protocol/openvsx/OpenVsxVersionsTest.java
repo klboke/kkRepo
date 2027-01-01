@@ -33,4 +33,25 @@ class OpenVsxVersionsTest {
     assertEquals(0, OpenVsxVersions.compare("1..2", "1..2"));
     assertTrue(OpenVsxVersions.compare("1..2", "1.0.0") < 0);
   }
+
+  @Test
+  void prereleasesFollowSemVerPrecedence() {
+    List<String> ascending = List.of("1.0.0-1", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-beta", "1.0.0");
+    for (int i = 1; i < ascending.size(); i++) {
+      assertTrue(OpenVsxVersions.compare(ascending.get(i - 1), ascending.get(i)) < 0, ascending.get(i));
+      assertTrue(OpenVsxVersions.compare(ascending.get(i), ascending.get(i - 1)) > 0, ascending.get(i));
+    }
+    // Without a release, the newest pre-release is the latest version.
+    assertEquals("2.0.0-rc.1", OpenVsxVersions.latest(List.of("1.0.0-rc.1", "2.0.0-rc.1", "bad version")));
+    assertEquals(null, OpenVsxVersions.latest(List.of()));
+  }
+
+  @Test
+  void onlyKnownTargetPlatformsAreValid() {
+    for (String platform : List.of("linux-x64", "web", "universal", "")) {
+      assertTrue(OpenVsxCoordinates.validTargetPlatform(platform), platform);
+    }
+    assertFalse(OpenVsxCoordinates.validTargetPlatform("linux-riscv64"));
+    assertTrue(OpenVsxCoordinates.validTargetPlatform(null));
+  }
 }

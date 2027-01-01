@@ -51,7 +51,6 @@ public class OpenVsxProtocolHandler implements RepositoryProtocolHandler {
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
   private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
   private static final int MAX_GALLERY_BODY_BYTES = 1024 * 1024;
-  private static final int MAX_RESPONSE_BODY_BYTES = 32 * 1024 * 1024;
 
   public OpenVsxProtocolHandler(
       OpenVsxHostedService hosted,
@@ -83,18 +82,23 @@ public class OpenVsxProtocolHandler implements RepositoryProtocolHandler {
     OpenVsxQuery query = OpenVsxQuery.from(request);
     try {
       OpenVsxPath path = parser.parse(context.path());
-      if (context.method() == HttpMethod.POST
-          && (path.kind() == OpenVsxPath.Kind.VSCODE_QUERY
-              || path.kind() == OpenVsxPath.Kind.VSCODE_ITEM)) {
+      if (context.method() == HttpMethod.POST && !path.publish()) {
+        // Only these reads accept POST. Any other one would answer without the READ permission.
+        if (path.kind() != OpenVsxPath.Kind.VSCODE_QUERY
+            && path.kind() != OpenVsxPath.Kind.VSCODE_ITEM) {
+          throw new RepositoryExceptions.MethodNotAllowed(
+              "Open VSX does not accept POST on " + path.rawPath());
+        }
         byte[] body = request.getInputStream().readNBytes(MAX_GALLERY_BODY_BYTES + 1);
         if (body.length > MAX_GALLERY_BODY_BYTES) {
           throw new RepositoryExceptions.BadRequestException("VS Code gallery query is too large");
         }
         query = query.withVscodeBody(body, objectMapper);
       }
-      if (context.method() == HttpMethod.POST && path.kind() == OpenVsxPath.Kind.PUBLISH) {
+      if (context.method() == HttpMethod.POST && path.publish()) {
         if (runtime.type() != com.github.klboke.kkrepo.core.RepositoryType.HOSTED) {
-          throw new RepositoryExceptions.NotFoundException(path.rawPath());
+          throw new RepositoryExceptions.MethodNotAllowed(
+              "Open VSX extensions can only be published to a hosted repository");
         }
         String actor = actor(request);
         String ip = ClientAddress.from(request);
@@ -154,12 +158,6 @@ public class OpenVsxProtocolHandler implements RepositoryProtocolHandler {
         case GROUP -> group.get(runtime, path, query, baseUrl, repository, headOnly);
       };
       return response(response, request);
-    } catch (RepositoryExceptions.NotFoundException notFound) {
-      throw notFound;
-    } catch (RepositoryExceptions.MethodNotAllowed notAllowed) {
-      throw notAllowed;
-    } catch (RepositoryExceptions.WritePolicyDenied denied) {
-      throw denied;
     } catch (IllegalArgumentException invalid) {
       throw new RepositoryExceptions.BadRequestException(invalid.getMessage(), invalid);
     }
@@ -174,9 +172,6 @@ public class OpenVsxProtocolHandler implements RepositoryProtocolHandler {
       return ResponseEntity.status(HttpStatus.NOT_MODIFIED).headers(headers).build();
     }
     HttpHeaders headers = headers(response, true);
-    if (response.status() == 201 && response.headers().containsKey("Location")) {
-      headers.set(HttpHeaders.LOCATION, response.headers().get("Location"));
-    }
     if (request.getMethod().equalsIgnoreCase("HEAD") || !response.hasBody()) {
       response.closeBodyIfOpen();
       return ResponseEntity.status(response.status()).headers(headers).build();
@@ -188,7 +183,7 @@ public class OpenVsxProtocolHandler implements RepositoryProtocolHandler {
     if (request.getMethod().equalsIgnoreCase("POST")) {
       byte[] bytes;
       try (InputStream body = response.body()) {
-        bytes = body.readNBytes(MAX_RESPONSE_BODY_BYTES);
+        bytes = body.readAllBytes();
       } catch (IOException error) {
         throw new IllegalStateException("Failed to buffer the Open VSX response body", error);
       }

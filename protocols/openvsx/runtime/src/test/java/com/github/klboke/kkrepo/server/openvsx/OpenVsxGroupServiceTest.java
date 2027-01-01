@@ -350,4 +350,45 @@ class OpenVsxGroupServiceTest {
   private static OpenVsxExtensionView view(String version) {
     return OpenVsxExtensionView.fromComponent(component("acme", "demo", version));
   }
+
+  @Test
+  void anUnavailableOwnerIsNotReplacedByAnotherBuild() {
+    RepositoryRuntime universal = hosted(2L, "universal");
+    RepositoryRuntime exact = proxy(3L, "exact", "https://open-vsx.org/");
+    RepositoryRuntime copy = hosted(4L, "copy");
+    RepositoryRuntime group = group(1L, REPOSITORY, List.of(universal, exact, copy));
+    OpenVsxExtensionView linux = OpenVsxExtensionView.fromComponent(
+        component("acme", "demo", "1.0.0", "linux-x64", Map.of()));
+    when(hosted.views(universal, "acme", "demo")).thenReturn(List.of(view("1.0.0")));
+    when(proxy.resolveVersionViews(exact, "acme", "demo", "1.0.0", "linux-x64"))
+        .thenReturn(List.of(linux));
+    when(proxy.get(eq(exact), any(), any(), any(), any(), anyBoolean()))
+        .thenThrow(new RepositoryExceptions.BadUpstreamException("upstream down"));
+    OpenVsxPath file = path(
+        OpenVsxPath.Kind.PLATFORM_FILE, "acme", "demo", "1.0.0", "linux-x64", null, null);
+
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> service.get(group, file, query(), BASE, REPOSITORY, false));
+    verify(hosted, never()).get(eq(universal), any(), any(), any(), any(), anyBoolean());
+
+    // Another member with the same build can answer.
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
+    when(hosted.views(copy, "acme", "demo")).thenReturn(List.of(linux));
+    when(hosted.get(eq(copy), any(), any(), any(), any(), anyBoolean())).thenReturn(expected);
+    assertSame(expected, service.get(group, file, query(), BASE, REPOSITORY, false));
+  }
+
+  @Test
+  void aFailingMemberDoesNotHideTheVersionsOfTheOthers() throws Exception {
+    RepositoryRuntime failing = proxy(2L, "failing", "https://open-vsx.org/");
+    RepositoryRuntime working = hosted(3L, "working");
+    when(proxy.extensionViews(failing, "acme", "demo"))
+        .thenThrow(new RepositoryExceptions.BadUpstreamException("down"));
+    when(hosted.views(working, "acme", "demo")).thenReturn(List.of(view("1.0.0")));
+
+    RepositoryResponse response = service.get(group(1L, REPOSITORY, List.of(failing, working)),
+        path(OpenVsxPath.Kind.EXTENSION, "acme", "demo"), query(), BASE, REPOSITORY, false);
+
+    assertEquals("1.0.0", objectMapper.readValue(response.body(), Map.class).get("version"));
+  }
 }

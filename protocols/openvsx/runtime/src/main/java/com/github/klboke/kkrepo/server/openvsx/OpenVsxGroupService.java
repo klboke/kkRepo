@@ -49,21 +49,21 @@ public class OpenVsxGroupService {
     if (path.kind() == OpenVsxPath.Kind.REGISTRY_VERSION) {
       return metadata.json(metadata.registryVersion("kkrepo-openvsx-1", 268435456L), headOnly);
     }
-    List<OpenVsxExtensionView> all = allViews(runtime, new HashSet<>());
     return switch (path.kind()) {
       case NAMESPACE -> metadata.json(
           metadata.namespaceJson(path.namespace(),
-              all.stream()
+              allViews(runtime, new HashSet<>()).stream()
                   .filter(view -> view.namespace().equalsIgnoreCase(path.namespace()))
                   .toList(),
               baseUrl, repository), headOnly);
       case EXTENSION, PLATFORM_EXTENSION -> {
         List<OpenVsxExtensionView> views = viewsForGroup(
             runtime, path.namespace(), path.extension(), new HashSet<>());
-        OpenVsxExtensionView selected = metadata.latest(views, path.targetPlatform());
+        String targetPlatform = effectiveTargetPlatform(path, query);
+        OpenVsxExtensionView selected = metadata.latest(views, targetPlatform);
         if (selected == null) throw notFound(path.rawPath());
         yield metadata.json(metadata.extensionJson(baseUrl, repository, views, selected,
-            path.targetPlatform()), headOnly);
+            targetPlatform), headOnly);
       }
       case EXTENSION_VERSION, PLATFORM_VERSION -> {
         List<OpenVsxExtensionView> views = viewsForGroup(
@@ -84,15 +84,18 @@ public class OpenVsxGroupService {
               viewsForGroup(runtime, path.namespace(), path.extension(), new HashSet<>()),
               query.offset(), query.size(), path.targetPlatform()), headOnly);
       case VSCODE_QUERY -> metadata.json(
-          metadata.vscodeQueryJson(baseUrl, repository, all, query), headOnly);
+          metadata.vscodeQueryJson(
+              baseUrl, repository, allViews(runtime, new HashSet<>()), query), headOnly);
       case SEARCH, QUERY -> {
-        List<OpenVsxExtensionView> filtered = filter(all, query);
-        List<OpenVsxExtensionView> latest = metadata.latestPerExtension(filtered);
+        List<OpenVsxExtensionView> filtered =
+            OpenVsxFilters.apply(allViews(runtime, new HashSet<>()), query);
+        List<OpenVsxExtensionView> latest = metadata.latestPerExtension(
+            filtered, query.targetPlatform());
         Object body = path.kind() == OpenVsxPath.Kind.SEARCH
             ? metadata.searchJson(baseUrl, repository, latest, query.offset(), query.size(),
-                query.includeAllVersions(), filtered)
+                query.includeAllVersions(), query.targetPlatform())
             : metadata.queryJson(baseUrl, repository, filtered, query.offset(), query.size(),
-                filtered);
+                filtered, query.targetPlatform());
         yield metadata.json(body, headOnly);
       }
       case VSCODE_LATEST -> {
@@ -139,26 +142,7 @@ public class OpenVsxGroupService {
     }
     RepositoryExceptions.BadUpstreamException last = null;
     try {
-      // The version+platform choice comes from the merged metadata, not from whichever member is
-      // tried first: a member with only a universal build must not satisfy an exact-platform
-      // request through its own fallback. The member that owns the selected archive is served
-      // before the ordered loop.
-      RepositoryRuntime preferred =
-          preferredFileMember(group, path, effectiveTargetPlatform(path, query), resolving);
-      if (preferred != null) {
-        try {
-          return preferred.type() == RepositoryType.GROUP
-              ? routeFile(preferred, path, query, baseUrl, repository, headOnly, resolving)
-              : memberService(preferred).get(
-                  preferred, path, query, baseUrl, repository, headOnly);
-        } catch (RepositoryExceptions.NotFoundException ignored) {
-          // The preferred member cannot serve it after all; fall through to the ordered loop.
-        } catch (RepositoryExceptions.BadUpstreamException error) {
-          last = error;
-        }
-      }
-      for (RepositoryRuntime member : group.members()) {
-        if (!eligible(member) || member.id() == preferredId(preferred)) continue;
+      for (RepositoryRuntime member : fileMembers(group, path, effectiveTargetPlatform(path, query))) {
         try {
           if (member.type() == RepositoryType.GROUP) {
             return routeFile(member, path, query, baseUrl, repository, headOnly, resolving);
@@ -168,8 +152,6 @@ public class OpenVsxGroupService {
           // Next member.
         } catch (RepositoryExceptions.BadUpstreamException error) {
           last = error;
-        } finally {
-          resolving.remove(member.id());
         }
       }
       if (last != null) throw last;
@@ -179,72 +161,50 @@ public class OpenVsxGroupService {
     }
   }
 
-  private static long preferredId(RepositoryRuntime preferred) {
-    return preferred == null ? -1L : preferred.id();
-  }
-
-  /** The platform a file request addresses: the path's own, else the query's. */
+  /** The platform a request addresses: the path's own, else the query's. */
   private static String effectiveTargetPlatform(OpenVsxPath path, OpenVsxQuery query) {
     return path.targetPlatform() != null && !path.targetPlatform().isBlank()
         ? path.targetPlatform() : query.targetPlatform();
   }
 
   /**
-   * Member that stores the archive the merged metadata selects for this file request, or null
-   * when no member view matches (the ordered loop decides).
+   * Members that may serve a file. Once the merged metadata selects a build, only its owners
+   * qualify: another member would answer with a different archive, even when an owner is down.
    */
-  private RepositoryRuntime preferredFileMember(
-      RepositoryRuntime group, OpenVsxPath path, String targetPlatform, Set<Long> resolving) {
-    List<OpenVsxExtensionView> views = viewsForGroup(
-        group, path.namespace(), path.extension(), new HashSet<>());
-    OpenVsxExtensionView selected = path.version() == null || path.version().isBlank()
-        ? metadata.latest(views, targetPlatform)
-        : metadata.findVersion(views, path.version(), targetPlatform);
-    if (selected == null) return null;
-    for (RepositoryRuntime member : group.members()) {
-      if (!eligible(member)) continue;
-      List<OpenVsxExtensionView> memberViews;
-      try {
-        memberViews = switch (member.type()) {
-          case HOSTED -> hosted.views(member, path.namespace(), path.extension());
-          case PROXY -> proxy.extensionViews(member, path.namespace(), path.extension());
-          case GROUP -> viewsForGroup(
-              member, path.namespace(), path.extension(), new HashSet<>(resolving));
-        };
-      } catch (RepositoryExceptions.BadUpstreamException
-          | RepositoryExceptions.NotFoundException e) {
-        continue;
-      }
-      if (memberViews.stream().anyMatch(
-          view -> view.versionKey().equals(selected.versionKey()))) {
-        return member;
-      }
+  private List<RepositoryRuntime> fileMembers(
+      RepositoryRuntime group, OpenVsxPath path, String targetPlatform) {
+    List<MemberViews> members = memberViews(group, path.namespace(), path.extension(),
+        path.version(), targetPlatform, new HashSet<>());
+    OpenVsxExtensionView selected =
+        metadata.findVersion(merge(members), path.version(), targetPlatform);
+    if (selected == null) {
+      return group.members().stream().filter(OpenVsxGroupService::eligible).toList();
     }
-    return null;
+    return members.stream()
+        .filter(member -> member.views().stream()
+            .anyMatch(view -> view.versionKey().equals(selected.versionKey())))
+        .map(MemberViews::member)
+        .toList();
   }
 
   private List<OpenVsxExtensionView> allViews(RepositoryRuntime group, Set<Long> resolving) {
     if (!resolving.add(group.id())) return List.of();
-    Map<String, OpenVsxExtensionView> merged = new LinkedHashMap<>();
+    List<MemberViews> members = new ArrayList<>();
     try {
       for (RepositoryRuntime member : group.members()) {
         if (!eligible(member)) continue;
-        List<OpenVsxExtensionView> views;
         try {
-          views = member.type() == RepositoryType.GROUP
+          members.add(new MemberViews(member, member.type() == RepositoryType.GROUP
               ? allViews(member, resolving)
-              : memberService(member).allViews(member);
+              : memberService(member).allViews(member)));
         } catch (RepositoryExceptions.BadUpstreamException | RepositoryExceptions.NotFoundException e) {
-          continue;
-        }
-        for (OpenVsxExtensionView view : views) {
-          merged.putIfAbsent(mergeKey(view), view);
+          // The other members still answer.
         }
       }
     } finally {
       resolving.remove(group.id());
     }
-    return List.copyOf(merged.values());
+    return merge(members);
   }
 
   private List<OpenVsxExtensionView> viewsForGroup(
@@ -252,50 +212,55 @@ public class OpenVsxGroupService {
     return viewsForGroup(group, namespace, extension, null, null, resolving);
   }
 
-  /**
-   * Merged member views of one extension. With an explicit version, proxy members resolve that
-   * version through their own upstream metadata first (like a direct proxy read), so the first
-   * group read of a historical version carries the correct projection instead of a synthetic
-   * reuse of a different version.
-   */
   private List<OpenVsxExtensionView> viewsForGroup(
       RepositoryRuntime group, String namespace, String extension, String version,
       String targetPlatform, Set<Long> resolving) {
+    return merge(memberViews(
+        group, namespace, extension, version, targetPlatform, resolving));
+  }
+
+  /**
+   * Views of one extension by member, in group order. With an explicit version, proxy members
+   * resolve it through its own upstream metadata first, like a direct proxy read.
+   */
+  private List<MemberViews> memberViews(
+      RepositoryRuntime group, String namespace, String extension, String version,
+      String targetPlatform, Set<Long> resolving) {
     if (!resolving.add(group.id())) return List.of();
-    Map<String, OpenVsxExtensionView> merged = new LinkedHashMap<>();
+    List<MemberViews> members = new ArrayList<>();
     try {
       for (RepositoryRuntime member : group.members()) {
         if (!eligible(member)) continue;
-        List<OpenVsxExtensionView> views;
         try {
-          views = switch (member.type()) {
+          members.add(new MemberViews(member, switch (member.type()) {
             case HOSTED -> hosted.views(member, namespace, extension);
             case PROXY -> version == null || OpenVsxMetadata.versionAlias(version)
                 ? proxy.extensionViews(member, namespace, extension)
                 : proxy.resolveVersionViews(member, namespace, extension, version, targetPlatform);
             case GROUP -> viewsForGroup(
                 member, namespace, extension, version, targetPlatform, resolving);
-          };
+          }));
         } catch (RepositoryExceptions.BadUpstreamException | RepositoryExceptions.NotFoundException e) {
-          continue;
-        }
-        for (OpenVsxExtensionView view : views) {
-          merged.putIfAbsent(mergeKey(view), view);
+          // The other members still answer.
         }
       }
     } finally {
       resolving.remove(group.id());
+    }
+    return members;
+  }
+
+  /** The first member wins each build. */
+  private static List<OpenVsxExtensionView> merge(List<MemberViews> members) {
+    Map<String, OpenVsxExtensionView> merged = new LinkedHashMap<>();
+    for (MemberViews member : members) {
+      for (OpenVsxExtensionView view : member.views()) merged.putIfAbsent(mergeKey(view), view);
     }
     return List.copyOf(merged.values());
   }
 
   private static String mergeKey(OpenVsxExtensionView view) {
     return view.extensionId().toLowerCase(java.util.Locale.ROOT) + "@" + view.versionKey();
-  }
-
-  private static List<OpenVsxExtensionView> filter(
-      List<OpenVsxExtensionView> views, OpenVsxQuery query) {
-    return OpenVsxFilters.apply(views, query);
   }
 
   private MemberService memberService(RepositoryRuntime member) {
@@ -342,6 +307,9 @@ public class OpenVsxGroupService {
 
   private static RepositoryExceptions.NotFoundException notFound(String path) {
     return new RepositoryExceptions.NotFoundException(path);
+  }
+
+  private record MemberViews(RepositoryRuntime member, List<OpenVsxExtensionView> views) {
   }
 
   private interface MemberService {

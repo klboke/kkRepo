@@ -2139,6 +2139,38 @@ class RepositorySecurityFilterTest {
   }
 
   @Test
+  void aRejectedOpenVsxTokenDoesNotFallBackToTheAnonymousUser() throws Exception {
+    for (boolean presented : new boolean[] {true, false}) {
+      StubAuthenticationService authentication =
+          new StubAuthenticationService(subject("anonymous"));
+      authentication.anonymousEnabled = true;
+      RepositorySecurityFilter filter = filter(
+          authentication,
+          new RecordingDecisionService(AccessDecision.allow()),
+          new FakeRepositoryDao(
+              repository("openvsx-hosted", RepositoryFormat.OPENVSX, RepositoryType.HOSTED)),
+          true);
+      ResponseState response = new ResponseState();
+      ChainState chain = new ChainState();
+
+      filter.doFilter(
+          request("POST", "/repository/openvsx-hosted/api/-/publish",
+              presented ? Map.of("token", "wrong") : Map.of()),
+          response.proxy(), chain);
+
+      assertEquals(presented ? 0 : 1, authentication.anonymousCalls);
+      assertEquals(presented ? 0 : 1, chain.calls);
+    }
+  }
+
+  /** The filter and the protocol parser must see the same route behind an encoded path. */
+  @Test
+  void encodedOpenVsxRoutesNeedThePermissionOfTheDecodedRoute() throws Exception {
+    assertOpenVsxPostAction("api/%2D/publish", PermissionAction.ADD);
+    assertOpenVsxPostAction("vscode/%69tem", PermissionAction.READ);
+  }
+
+  @Test
   void unauthenticatedOpenVsxPublishIsChallengedWithTheOpenVsxRealm() throws Exception {
     StubAuthenticationService authentication = new StubAuthenticationService(Optional.empty());
     RecordingDecisionService decisions =

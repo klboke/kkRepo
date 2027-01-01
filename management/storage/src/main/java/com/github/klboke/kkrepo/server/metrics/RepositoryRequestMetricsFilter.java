@@ -335,9 +335,9 @@ public class RepositoryRequestMetricsFilter extends OncePerRequestFilter {
   private static String openVsxOperation(String path, String method) {
     if ("POST".equals(method) && path.equals("api/-/publish")) return "openvsx_publish";
     if (path.endsWith(".vsix") || path.contains("/file/")
-        || path.contains("/vspackage")) return "openvsx_package";
-    if (path.contains("/api/-/search") || path.contains("/api/-/query")
-        || path.contains("/vscode/gallery/extensionquery")) return "openvsx_search";
+        || path.endsWith("/vspackage") || path.endsWith(".VSIXPackage")) return "openvsx_package";
+    if (path.equals("api/-/search") || path.equals("api/-/query") || path.equals("api/v2/-/query")
+        || path.equals("vscode/gallery/extensionquery")) return "openvsx_search";
     if (path.startsWith("api/") || path.startsWith("vscode/")) return "openvsx_metadata";
     return "openvsx_request";
   }

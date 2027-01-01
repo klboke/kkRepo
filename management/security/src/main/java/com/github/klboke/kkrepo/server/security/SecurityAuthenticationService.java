@@ -298,24 +298,28 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     return authenticate(request);
   }
 
-  private Optional<AuthenticatedSubject> authenticateOpenVsxApiKey(HttpServletRequest request) {
+  /** Unlike other formats, Open VSX also presents credentials outside the standard headers. */
+  public boolean hasPresentedOpenVsxToken(HttpServletRequest request) {
+    return openVsxToken(request) != null;
+  }
+
+  private String openVsxToken(HttpServletRequest request) {
     String token = request.getParameter("token");
-    if (token == null || token.isBlank()) {
-      token = bearerToken(request);
-    }
-    if (token == null || token.isBlank()) {
-      String apiKey = request.getHeader("X-API-Key");
-      token = apiKey == null || apiKey.isBlank() ? null : apiKey;
-    }
-    if (token == null || token.isBlank() || token.length() > 4096
+    if (token == null || token.isBlank()) token = bearerToken(request);
+    if (token == null || token.isBlank()) token = request.getHeader("X-API-Key");
+    return token == null || token.isBlank() ? null : token;
+  }
+
+  private Optional<AuthenticatedSubject> authenticateOpenVsxApiKey(HttpServletRequest request) {
+    String token = openVsxToken(request);
+    if (token == null || token.length() > 4096
         || token.indexOf('\r') >= 0 || token.indexOf('\n') >= 0) {
       return Optional.empty();
     }
-    String presented = token;
     return apiKeyAuthCache == null
-        ? resolveApiKey(ApiKeyTokenCandidate.fromPresentedOpenVsxToken(presented))
-        : apiKeyAuthCache.find("openvsx:" + presented,
-            () -> resolveApiKey(ApiKeyTokenCandidate.fromPresentedOpenVsxToken(presented)));
+        ? resolveApiKey(ApiKeyTokenCandidate.fromPresentedOpenVsxToken(token))
+        : apiKeyAuthCache.find("openvsx:" + token,
+            () -> resolveApiKey(ApiKeyTokenCandidate.fromPresentedOpenVsxToken(token)));
   }
 
   @Transactional

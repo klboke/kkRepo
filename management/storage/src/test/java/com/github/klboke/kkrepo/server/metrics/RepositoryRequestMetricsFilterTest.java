@@ -141,6 +141,40 @@ class RepositoryRequestMetricsFilterTest {
   }
 
   @Test
+  void recordsLowCardinalityOpenVsxOperations() throws Exception {
+    String[][] requests = {
+        {"POST", "/repository/vsx/api/-/publish", "openvsx_publish"},
+        {"GET", "/repository/vsx/api/acme/demo/1.0.0/file/acme.demo-1.0.0.vsix", "openvsx_package"},
+        {"GET", "/repository/vsx/vscode/gallery/publishers/acme/vsextensions/demo/1.0.0/vspackage",
+            "openvsx_package"},
+        {"GET", "/repository/vsx/vscode/asset/acme/demo/1.0.0/Microsoft.VisualStudio.Services.VSIXPackage",
+            "openvsx_package"},
+        {"GET", "/repository/vsx/api/-/search", "openvsx_search"},
+        {"GET", "/repository/vsx/api/-/query", "openvsx_search"},
+        {"GET", "/repository/vsx/api/v2/-/query", "openvsx_search"},
+        {"POST", "/repository/vsx/vscode/gallery/extensionquery", "openvsx_search"},
+        {"GET", "/repository/vsx/api/acme/demo", "openvsx_metadata"},
+        {"GET", "/repository/vsx/vscode/item", "openvsx_metadata"},
+        {"GET", "/repository/vsx/other", "openvsx_request"},
+    };
+
+    for (String[] item : requests) {
+      SimpleMeterRegistry registry = new SimpleMeterRegistry();
+      RepositoryRequestMetricsFilter filter = new RepositoryRequestMetricsFilter(
+          new KkRepoMetrics(registry), true, "");
+      FilterChain chain = (req, resp) -> req.setAttribute(
+          RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE,
+          repository("vsx", RepositoryFormat.OPENVSX, RepositoryType.HOSTED));
+
+      filter.doFilter(new MockHttpServletRequest(item[0], item[1]), new MockHttpServletResponse(), chain);
+
+      assertNotNull(registry.find("kkrepo_repository_requests_total")
+          .tags("operation", item[2], "status", "200")
+          .counter(), item[1]);
+    }
+  }
+
+  @Test
   void recordsRepositoryRequestWithResolvedRepositoryTags() throws Exception {
     SimpleMeterRegistry registry = new SimpleMeterRegistry();
     RepositoryRequestMetricsFilter filter = new RepositoryRequestMetricsFilter(new KkRepoMetrics(registry), true, "");

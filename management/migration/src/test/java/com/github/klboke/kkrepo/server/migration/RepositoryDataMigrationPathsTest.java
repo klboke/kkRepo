@@ -157,6 +157,12 @@ class RepositoryDataMigrationPathsTest {
   }
 
   @Test
+  void openVsxContentIsNotDiscovered() {
+    assertFalse(RepositoryDataMigrationPaths.shouldDiscoverAsset(
+        RepositoryFormat.OPENVSX, "acme/demo/1.0.0/acme.demo-1.0.0.vsix"));
+  }
+
+  @Test
   void rDiscoveryKeepsOnlyCanonicalSourcePackages() {
     assertTrue(RepositoryDataMigrationPaths.shouldDiscoverAsset(
         RepositoryFormat.R, "src/contrib/demo_1.2-3.tar.gz"));

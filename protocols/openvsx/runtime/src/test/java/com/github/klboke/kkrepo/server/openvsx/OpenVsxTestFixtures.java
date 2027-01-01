@@ -7,6 +7,8 @@ import com.github.klboke.kkrepo.protocol.openvsx.OpenVsxPath;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -103,6 +105,28 @@ final class OpenVsxTestFixtures {
       String text, String category, String targetPlatform, int size, int offset) {
     return new OpenVsxQuery(text, category, targetPlatform, size, offset, null, null, false,
         List.of(), List.of(), null, List.of());
+  }
+
+  /** An archive with this many empty entries, named {@code extension/0} and so on. */
+  static byte[] crowdedZip(int entries) throws IOException {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    try (ZipOutputStream zip = new ZipOutputStream(out)) {
+      zip.setLevel(0);
+      for (int i = 0; i < entries; i++) {
+        zip.putNextEntry(new ZipEntry("extension/" + i));
+        zip.closeEntry();
+      }
+    }
+    return out.toByteArray();
+  }
+
+  /** The header of an entry that declares almost 4 GiB, as a decompression bomb would. */
+  static byte[] oversizedZip() {
+    byte[] name = "extension/package.json".getBytes(StandardCharsets.UTF_8);
+    return ByteBuffer.allocate(30 + name.length + 2).order(ByteOrder.LITTLE_ENDIAN)
+        .putInt(0x04034b50).putShort((short) 20).putShort((short) 0).putShort((short) 8)
+        .putInt(0).putInt(0).putInt(2).putInt(0xFFFFFFF0)
+        .putShort((short) name.length).putShort((short) 0).put(name).array();
   }
 
   static byte[] vsix(String packageJson) throws IOException {

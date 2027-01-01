@@ -29,7 +29,7 @@ class OpenVsxVsixInspectorTest {
         """));
 
     OpenVsxVsixInspector.Inspected inspected =
-        new OpenVsxVsixInspector(new ObjectMapper()).inspect(vsix, null);
+        new OpenVsxVsixInspector(new ObjectMapper()).inspect(vsix);
 
     assertEquals("acme", inspected.namespace());
     assertEquals("demo", inspected.name());
@@ -47,7 +47,7 @@ class OpenVsxVsixInspectorTest {
         """));
 
     OpenVsxVsixInspector.Inspected inspected =
-        new OpenVsxVsixInspector(new ObjectMapper()).inspect(vsix, null);
+        new OpenVsxVsixInspector(new ObjectMapper()).inspect(vsix);
 
     assertEquals("linux-x64", inspected.targetPlatform());
     assertEquals("acme.demo-1.2.3-linux-x64.vsix", inspected.fileName());
@@ -73,7 +73,7 @@ class OpenVsxVsixInspectorTest {
     Files.write(archive, zip(entries));
 
     OpenVsxVsixInspector.Inspected inspected =
-        new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive, null);
+        new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive);
 
     assertEquals("win32-x64", inspected.targetPlatform());
     assertEquals("acme.platform-1.0.0-win32-x64.vsix", inspected.fileName());
@@ -91,7 +91,7 @@ class OpenVsxVsixInspectorTest {
     Files.write(archive, zip(entries));
 
     OpenVsxVsixInspector.Inspected inspected =
-        new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive, null);
+        new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive);
     assertEquals("demo", inspected.name());
   }
 
@@ -102,12 +102,76 @@ class OpenVsxVsixInspectorTest {
         {"publisher":"acme","name":"demo","version":"not a version"}
         """));
     assertThrows(RepositoryExceptions.BadRequestException.class,
-        () -> new OpenVsxVsixInspector(new ObjectMapper()).inspect(vsix, null));
+        () -> new OpenVsxVsixInspector(new ObjectMapper()).inspect(vsix));
 
     Path empty = tempDir.resolve("empty.vsix");
     Files.write(empty, vsixWithoutPackageJson());
     assertThrows(RepositoryExceptions.BadRequestException.class,
-        () -> new OpenVsxVsixInspector(new ObjectMapper()).inspect(empty, null));
+        () -> new OpenVsxVsixInspector(new ObjectMapper()).inspect(empty));
+  }
+
+  @Test
+  void anUnknownTargetPlatformIsNotPublishedAsUniversal() throws Exception {
+    assertRefused("Unsupported target platform: linux-riscv64", Map.of("extension/package.json",
+        "{\"publisher\":\"acme\",\"name\":\"demo\",\"version\":\"1.0.0\",\"targetPlatform\":\"linux-riscv64\"}"
+            .getBytes(StandardCharsets.UTF_8)));
+  }
+
+  @Test
+  void hostileOrIncompleteArchivesAreRefusedWithTheirReason() throws Exception {
+    byte[] manifest = "{\"publisher\":\"acme\",\"name\":\"demo\",\"version\":\"1.0.0\"}"
+        .getBytes(StandardCharsets.UTF_8);
+    for (String name : new String[] {"/etc/passwd", "\\share", "extension/../../x", "extension/./x",
+        "extension/a\nb"}) {
+      assertRefused("Unsafe VSIX entry", Map.of("extension/package.json", manifest, name, manifest));
+    }
+    assertRefused("VSIX package.json must declare a valid publisher and name", Map.of(
+        "extension/package.json", "{\"name\":\"demo\",\"version\":\"1.0.0\"}".getBytes(StandardCharsets.UTF_8)));
+    assertRefused("VSIX package.json is too large",
+        Map.of("extension/package.json", new byte[4 * 1024 * 1024 + 1]));
+    assertRefused("Invalid VSIX archive",
+        Map.of("extension/package.json", "not json".getBytes(StandardCharsets.UTF_8)));
+  }
+
+  @Test
+  void archivesBeyondTheLimitsAreRefused() throws Exception {
+    assertRefused("VSIX payload is too large to inspect", OpenVsxTestFixtures.oversizedZip());
+    assertRefused("VSIX contains too many entries", OpenVsxTestFixtures.crowdedZip(100_001));
+  }
+
+  private void assertRefused(String message, Map<String, byte[]> entries) throws Exception {
+    assertRefused(message, zip(entries));
+  }
+
+  private void assertRefused(String message, byte[] content) throws Exception {
+    Path archive = tempDir.resolve("refused.vsix");
+    Files.write(archive, content);
+    assertEquals(message, assertThrows(RepositoryExceptions.BadRequestException.class,
+        () -> new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive)).getMessage());
+  }
+
+  @Test
+  void resourcesKeepTheirNamesInTheArchive() throws Exception {
+    Map<String, byte[]> entries = new java.util.LinkedHashMap<>();
+    entries.put("package.json", """
+        {"publisher":"acme","name":"demo","version":"1.0.0","icon":"./Images/Icon.png"}
+        """.getBytes(StandardCharsets.UTF_8));
+    // A manifest that cannot be parsed only loses the information it would add.
+    entries.put("extension.vsixmanifest", "<broken".getBytes(StandardCharsets.UTF_8));
+    entries.put("extension/images/icon.png", new byte[1]);
+    entries.put("extension/ReadMe.md", new byte[1]);
+    entries.put("extension/LICENSE.txt", new byte[1]);
+    entries.put("extension/Changelog.md", new byte[1]);
+    Path archive = tempDir.resolve("resources.vsix");
+    Files.write(archive, zip(entries));
+
+    OpenVsxVsixInspector.Inspected inspected =
+        new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive);
+
+    assertEquals(null, inspected.targetPlatform());
+    assertEquals(Map.of("manifest", "package.json", "icon", "extension/images/icon.png",
+        "readme", "extension/ReadMe.md", "license", "extension/LICENSE.txt",
+        "changelog", "extension/Changelog.md"), inspected.files());
   }
 
   private static byte[] vsix(String packageJson) throws Exception {
@@ -158,7 +222,7 @@ class OpenVsxVsixInspectorTest {
           manifest.formatted(prerelease).getBytes(StandardCharsets.UTF_8))));
 
       assertEquals(prerelease,
-          new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive, null).prerelease());
+          new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive).prerelease());
     }
   }
 }

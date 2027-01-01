@@ -79,4 +79,14 @@ class ApiKeyTokenCandidateTest {
   void ignoresBlankTokens() {
     assertEquals(List.of(), ApiKeyTokenCandidate.fromPresentedToken("  "));
   }
+
+  @Test
+  void openVsxBareTokensPreferOpenVsxDomainAndOtherFormatsDoNotTryIt() {
+    ApiKeyTokenCandidate openVsx = new ApiKeyTokenCandidate("OpenVsxToken", "kkrepo-generated-token");
+
+    assertEquals(openVsx,
+        ApiKeyTokenCandidate.fromPresentedOpenVsxToken("kkrepo-generated-token").getFirst());
+    assertEquals(false,
+        ApiKeyTokenCandidate.fromPresentedToken("kkrepo-generated-token").contains(openVsx));
+  }
 }

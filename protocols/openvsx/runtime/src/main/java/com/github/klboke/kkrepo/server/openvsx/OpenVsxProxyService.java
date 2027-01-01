@@ -117,11 +117,13 @@ public class OpenVsxProxyService {
           metadata.vscodeQueryJson(baseUrl, repository, refreshAll(runtime), query), headOnly);
       case SEARCH, QUERY -> {
         List<OpenVsxExtensionView> views = filter(refreshAll(runtime), query);
-        List<OpenVsxExtensionView> latest = metadata.latestPerExtension(views);
+        List<OpenVsxExtensionView> latest = metadata.latestPerExtension(
+            views, query.targetPlatform());
         Object body = path.kind() == OpenVsxPath.Kind.SEARCH
             ? metadata.searchJson(baseUrl, repository, latest, query.offset(), query.size(),
-                query.includeAllVersions(), views)
-            : metadata.queryJson(baseUrl, repository, views, query.offset(), query.size(), views);
+                query.includeAllVersions(), query.targetPlatform())
+            : metadata.queryJson(baseUrl, repository, views, query.offset(), query.size(), views,
+                query.targetPlatform());
         yield metadata.json(body, headOnly);
       }
       case VSCODE_LATEST -> {
@@ -150,7 +152,7 @@ public class OpenVsxProxyService {
         if (isVsixPackageAsset(path.assetType())) {
           yield fetchVsix(runtime, view, headOnly);
         }
-        yield fetchMember(runtime, view, assetMember(path.assetType(), view), headOnly);
+        yield fetchMember(runtime, view, view.assetMember(path.assetType()), headOnly);
       }
       case VSCODE_UNPKG -> {
         OpenVsxExtensionView view = requireView(runtime, path.namespace(), path.extension(),
@@ -403,10 +405,8 @@ public class OpenVsxProxyService {
     String version = string(metadata.get("version"), fallbackVersion);
     if (!OpenVsxCoordinates.validVersion(version)) return;
     String targetPlatform = string(metadata.get("targetPlatform"), null);
-    if (!OpenVsxCoordinates.validTargetPlatform(targetPlatform)
-        || targetPlatform == null || targetPlatform.isBlank()) {
-      targetPlatform = null;
-    }
+    // Listed as universal, a build for an unknown platform would be offered to every platform.
+    if (!OpenVsxCoordinates.validTargetPlatform(targetPlatform)) return;
     String fileName = fileName(namespace, extension, version, targetPlatform);
     Object files = metadata.get("files");
     String remoteFile = null;
@@ -425,7 +425,7 @@ public class OpenVsxProxyService {
       remoteFile = null;
     }
     String path = OpenVsxComponentFactory.storagePath(
-        namespace, extension, version, targetPlatform, fileName);
+        namespace, extension, version, fileName);
     String versionKey = OpenVsxComponentFactory.versionKey(version, targetPlatform);
     Map<String, Object> attributes = new LinkedHashMap<>();
     attributes.put("openvsxNamespace", namespace);
@@ -530,7 +530,7 @@ public class OpenVsxProxyService {
     String remote = string(attributes(runtime, view).get("openvsxRemoteFile"), null);
     if (remote == null || remote.isBlank()) {
       remote = remoteBase(runtime) + "api/" + view.namespace() + "/" + view.name() + "/"
-          + view.version() + "/file/" + view.fileName();
+          + platformVersion(view) + "/file/" + view.fileName();
     }
     ComponentRecord component = component(runtime, view);
     return proxy.getPinnedAssetFromUrlWithComponent(
@@ -543,13 +543,17 @@ public class OpenVsxProxyService {
       throw new RepositoryExceptions.NotFoundException(member);
     }
     view = ensureVersionProjected(runtime, view);
-    // Each target platform is a separate archive with its own members.
-    String version = (view.universal() ? "" : view.targetPlatform() + "/") + view.version();
+    String version = platformVersion(view);
     String remote = remoteBase(runtime) + "api/" + view.namespace() + "/" + view.name() + "/"
         + version + "/file/" + encodePathSegments(member);
     String cachePath = ".openvsx/files/" + view.namespace() + "/" + view.name() + "/"
         + version + "/" + member;
     return proxy.getPinnedAssetFromUrlUnindexed(runtime, cachePath, remote, headOnly);
+  }
+
+  /** Each target platform is a separate archive with its own members. */
+  private static String platformVersion(OpenVsxExtensionView view) {
+    return (view.universal() ? "" : view.targetPlatform() + "/") + view.version();
   }
 
   private OpenVsxExtensionView ensureVersionProjected(
@@ -591,26 +595,21 @@ public class OpenVsxProxyService {
   }
 
   private ComponentRecord component(RepositoryRuntime runtime, OpenVsxExtensionView view) {
-    Map<String, Object> attributes = attributes(runtime, view);
-    String remote = string(attributes.get("openvsxRemoteFile"), null);
-    Map<String, Object> updated = new LinkedHashMap<>(attributes);
-    if (remote != null) updated.put("openvsxRemoteFile", remote);
     return new ComponentRecord(
         null, runtime.id(), RepositoryFormat.OPENVSX, view.namespace(),
         OpenVsxCoordinates.normalizeName(view.name()), view.versionKey(),
         OpenVsxComponentFactory.KIND,
         PersistenceHashes.componentCoordinateHash(view.namespace(),
             OpenVsxCoordinates.normalizeName(view.name()), view.versionKey()),
-        java.util.Collections.unmodifiableMap(updated), Instant.now());
+        attributes(runtime, view), Instant.now());
   }
 
   private OpenVsxExtensionView requireView(
       RepositoryRuntime runtime, String namespace, String name, String version,
       String targetPlatform) {
     List<OpenVsxExtensionView> views = refresh(runtime, namespace, name);
-    OpenVsxExtensionView view = version == null
-        ? metadata.latest(views, targetPlatform)
-        : resolveVersion(runtime, views, namespace, name, version, targetPlatform);
+    OpenVsxExtensionView view =
+        resolveVersion(runtime, views, namespace, name, version, targetPlatform);
     if (view == null) throw notFound(namespace + "/" + name + "/" + version);
     return view;
   }
@@ -700,34 +699,6 @@ public class OpenVsxProxyService {
 
   private static boolean isVsixPackageAsset(String assetType) {
     return "Microsoft.VisualStudio.Services.VSIXPackage".equals(assetType);
-  }
-
-  private static String memberOr(OpenVsxExtensionView view, String key, String fallback) {
-    String member = view.files() == null ? null : view.files().get(key);
-    return member != null && !member.isBlank() ? member : fallback;
-  }
-
-  private static String assetMember(String assetType, OpenVsxExtensionView view) {
-    if (assetType == null) return "";
-    return switch (assetType) {
-      case "Microsoft.VisualStudio.Services.Icons.Default" -> memberOr(view, "icon",
-          stringOr(view.packageJson().get("icon"), "extension/icon.png"));
-      case "Microsoft.VisualStudio.Services.Content.Details" -> memberOr(
-          view, "readme", "extension/README.md");
-      case "Microsoft.VisualStudio.Services.Content.Changelog" -> memberOr(
-          view, "changelog", "extension/CHANGELOG.md");
-      case "Microsoft.VisualStudio.Code.Manifest" -> memberOr(
-          view, "manifest", "extension/package.json");
-      case "Microsoft.VisualStudio.Services.Content.License" -> memberOr(
-          view, "license", "extension/LICENSE");
-      case "Microsoft.VisualStudio.Services.VsixManifest" -> "extension.vsixmanifest";
-      case "Microsoft.VisualStudio.Services.VsixSignature" -> "extension.vsixsignature";
-      default -> "";
-    };
-  }
-
-  private static String stringOr(Object value, String fallback) {
-    return value == null || value.toString().isBlank() ? fallback : value.toString();
   }
 
   private static String string(Object value, String fallback) {

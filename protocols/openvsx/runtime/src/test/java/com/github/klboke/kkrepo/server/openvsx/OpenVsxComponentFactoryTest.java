@@ -85,7 +85,7 @@ class OpenVsxComponentFactoryTest {
     Path archive = tempDir.resolve("demo.vsix");
     Files.write(archive, bytes.toByteArray());
     OpenVsxVsixInspector.Inspected inspected =
-        new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive, null);
+        new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive);
 
     ComponentRecord component = factory.component(
         runtime, inspected, "acme/demo/1.2.3/acme.demo-1.2.3-linux-x64.vsix",

@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.openvsx;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.ByteArrayInputStream;
@@ -34,5 +35,16 @@ class BoundedZipInputStreamTest {
       zip.closeEntry();
     }
     return bytes.toByteArray();
+  }
+
+  @Test
+  void bytesReadOneByOneCountTowardsTheBudget() throws Exception {
+    try (BoundedZipInputStream zip = new BoundedZipInputStream(
+        new ByteArrayInputStream(zip("a", new byte[] {7, 8, 9})), 2)) {
+      zip.getNextEntry();
+      assertEquals(7, zip.read());
+      assertEquals(8, zip.read());
+      assertThrows(IOException.class, zip::read);
+    }
   }
 }

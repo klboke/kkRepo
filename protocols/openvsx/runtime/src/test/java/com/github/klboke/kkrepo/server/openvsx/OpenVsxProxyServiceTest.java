@@ -130,7 +130,7 @@ class OpenVsxProxyServiceTest {
   }
 
   @Test
-  void invalidVersionsAndPlatformsAreNormalizedBeforeProjection() throws Exception {
+  void invalidVersionsAndUnknownPlatformsAreNotProjected() throws Exception {
     metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
         "{\"namespace\":\"acme\",\"name\":\"demo\",\"version\":\"bad/version\"}");
     service.get(proxy, path(OpenVsxPath.Kind.EXTENSION_VERSIONS, "acme", "demo"), query(), BASE,
@@ -139,7 +139,13 @@ class OpenVsxProxyServiceTest {
 
     metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
         "{\"namespace\":\"acme\",\"name\":\"demo\",\"version\":\"2.0.0\","
-            + "\"targetPlatform\":\"not a platform\",\"preRelease\":true}");
+            + "\"targetPlatform\":\"linux-riscv64\"}");
+    service.get(proxy, path(OpenVsxPath.Kind.EXTENSION_VERSIONS, "acme", "demo"), query(), BASE,
+        REPOSITORY, false);
+    verify(components, never()).upsertReturningId(any());
+
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
+        "{\"namespace\":\"acme\",\"name\":\"demo\",\"version\":\"2.0.0\",\"preRelease\":true}");
     when(components.findByCoordinateHash(eq(1L), any())).thenReturn(Optional.empty());
     service.get(proxy, path(OpenVsxPath.Kind.EXTENSION_VERSIONS, "acme", "demo"), query(), BASE,
         REPOSITORY, false);
@@ -672,5 +678,89 @@ class OpenVsxProxyServiceTest {
     assertEquals("^1.70.0",
         ((Map<?, ?>) resolved.packageJson().get("engines")).get("vscode"));
     assertEquals(Boolean.TRUE, stored.get("1.0.0").attributes().get("openvsxAuthoritative"));
+  }
+
+  @Test
+  void galleryLatestAndReviewsAreServed() throws Exception {
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
+        version("1.0.0", "universal", false));
+    persistedComponents();
+
+    Map<?, ?> latest = objectMapper.readValue(service.get(proxy,
+        path(OpenVsxPath.Kind.VSCODE_LATEST, "acme", "demo"), query(), BASE, REPOSITORY, false)
+        .body(), Map.class);
+    assertEquals("demo", latest.get("extensionName"));
+    assertEquals(0, objectMapper.readValue(service.get(proxy,
+        path(OpenVsxPath.Kind.REVIEWS, "acme", "demo"), query(), BASE, REPOSITORY, false)
+        .body(), Map.class).get("totalSize"));
+
+    when(components.listByName(eq(1L), any())).thenReturn(List.of());
+    for (OpenVsxPath.Kind kind : List.of(OpenVsxPath.Kind.VSCODE_LATEST, OpenVsxPath.Kind.UNKNOWN)) {
+      assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(proxy,
+          path(kind, "acme", "demo"), query(), BASE, REPOSITORY, false));
+    }
+  }
+
+  @Test
+  void packageAndUnpkgRoutesUseThePlatformOfTheQuery() throws Exception {
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
+        version("1.0.0", "win32-x64", false));
+    metadataResponse(".openvsx/meta/acme/demo/-/versions", VERSION_QUERY,
+        "{\"totalSize\":2,\"extensions\":[" + version("1.0.0", "win32-x64", false) + ","
+            + version("1.0.0", "linux-x64", false) + "]}");
+    persistedComponents();
+    String linux = REMOTE + "api/acme/demo/linux-x64/1.0.0/file/";
+
+    service.get(proxy, path(OpenVsxPath.Kind.VSCODE_VSPACKAGE, "acme", "demo", "1.0.0", null, null, null),
+        query(null, null, "linux-x64"), BASE, REPOSITORY, false);
+    verify(rawProxy).getPinnedAssetFromUrlWithComponent(eq(proxy), any(),
+        eq(linux + "acme.demo-1.0.0@linux-x64.vsix"), any(), eq(false));
+    service.get(proxy, path(OpenVsxPath.Kind.VSCODE_UNPKG, "acme", "demo", "1.0.0", null,
+        "extension/main.js", null), query(null, null, "linux-x64"), BASE, REPOSITORY, false);
+    verify(rawProxy).getPinnedAssetFromUrlUnindexed(eq(proxy), any(),
+        eq(linux + "extension/main.js"), eq(false));
+  }
+
+  @Test
+  void anOutageKeepsKnownUniversalPackagesButNeverGuesses() throws Exception {
+    persistedComponents();
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
+        version("1.0.0", "universal", false));
+    for (String path : List.of("linux-x64/1.0.0", "linux-x64/0.9.0")) {
+      when(rawProxy.getMetadataFromUrlHidden(eq(proxy), eq(".openvsx/meta/acme/demo/" + path),
+          eq(REMOTE + "api/acme/demo/" + path), eq(false)))
+          .thenAnswer(invocation -> {
+            throw new RepositoryExceptions.BadUpstreamException("down");
+          });
+    }
+
+    Map<?, ?> known = objectMapper.readValue(service.get(proxy,
+        path(OpenVsxPath.Kind.PLATFORM_VERSION, "acme", "demo", "1.0.0", "linux-x64", null, null),
+        query(), BASE, REPOSITORY, false).body(), Map.class);
+    assertEquals("1.0.0 on universal", known.get("description"));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(proxy,
+        path(OpenVsxPath.Kind.PLATFORM_VERSION, "acme", "demo", "0.9.0", "linux-x64", null, null),
+        query(), BASE, REPOSITORY, false));
+  }
+
+  @Test
+  void oversizedUpstreamMetadataIsRefused() {
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
+        " ".repeat(16 * 1024 * 1024 + 1));
+    assertEquals("Open VSX metadata is too large",
+        assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(proxy,
+            path(OpenVsxPath.Kind.EXTENSION, "acme", "demo"), query(), BASE, REPOSITORY, false))
+            .getMessage());
+  }
+
+  @Test
+  void anUnsafeUpstreamFileNameIsReplaced() {
+    Map<String, ComponentRecord> stored = persistedComponents();
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
+        "{\"namespace\":\"acme\",\"name\":\"demo\",\"version\":\"1.0.0\",\"files\":{\"download\":\""
+            + REMOTE + "api/acme/demo/1.0.0/file/..\"}}");
+    service.get(proxy, path(OpenVsxPath.Kind.EXTENSION, "acme", "demo"), query(), BASE,
+        REPOSITORY, false);
+    assertEquals("acme.demo-1.0.0.vsix", stored.get("1.0.0").attributes().get("openvsxFileName"));
   }
 }

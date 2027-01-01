@@ -93,7 +93,7 @@ class OpenVsxMetadataProjectionTest {
     List<OpenVsxExtensionView> latest = List.of(view("1.0.0"), view("2.0.0"));
 
     Map<String, Object> page =
-        metadata.searchJson(BASE, REPO, latest, 0, 10, true, List.of(view("1.0.0")));
+        metadata.searchJson(BASE, REPO, latest, 0, 10, true, null);
     assertEquals(2, page.get("totalSize"));
     List<?> extensions = (List<?>) page.get("extensions");
     Map<?, ?> first = (Map<?, ?>) extensions.get(0);
@@ -103,7 +103,7 @@ class OpenVsxMetadataProjectionTest {
     assertFalse((Boolean) first.get("verified"));
 
     Map<String, Object> plain =
-        metadata.searchJson(BASE, REPO, latest, 99, 10, false, List.of());
+        metadata.searchJson(BASE, REPO, latest, 99, 10, false, null);
     assertEquals(2, plain.get("offset"));
     assertEquals(0, ((List<?>) plain.get("extensions")).size());
   }
@@ -112,7 +112,7 @@ class OpenVsxMetadataProjectionTest {
   void queryJsonBuildsFullExtensionDocuments() {
     OpenVsxExtensionView view = view("1.2.3");
     Map<String, Object> json =
-        metadata.queryJson(BASE, REPO, List.of(view), 0, 10, List.of(view));
+        metadata.queryJson(BASE, REPO, List.of(view), 0, 10, List.of(view), null);
 
     assertEquals(1, json.get("totalSize"));
     Map<?, ?> extension = (Map<?, ?>) ((List<?>) json.get("extensions")).get(0);
@@ -121,7 +121,7 @@ class OpenVsxMetadataProjectionTest {
   }
 
   @Test
-  void versionReferencesJsonIncludesThePlatformOrAnEmptyString() {
+  void versionReferencesJsonNamesThePlatformOfEachBuild() {
     List<OpenVsxExtensionView> views =
         List.of(view("1.0.0"), view("2.0.0", "linux-x64"));
 
@@ -196,7 +196,7 @@ class OpenVsxMetadataProjectionTest {
         view("acme", "demo", "2.0.0", null),
         view("acme", "tool", "0.1.0", null));
 
-    List<OpenVsxExtensionView> latest = metadata.latestPerExtension(views);
+    List<OpenVsxExtensionView> latest = metadata.latestPerExtension(views, null);
 
     assertEquals(2, latest.size());
     assertEquals("2.0.0", latest.get(0).version());
@@ -217,6 +217,14 @@ class OpenVsxMetadataProjectionTest {
     assertEquals(List.of("latest", "pre-release"), prereleaseJson.get("versionAlias"));
   }
 
+  @Test
+  void versionAliasesNameOnlyTheVersionTheyResolveTo() {
+    List<OpenVsxExtensionView> views = List.of(view("1.0.0"), view("2.0.0"), view("3.0.0-beta.1"));
+    List<Object> aliases = views.stream().map(view ->
+        metadata.extensionJson(BASE, REPO, views, view, null).get("versionAlias")).toList();
+    assertEquals(List.of(List.of(), List.of("latest"), List.of("pre-release")), aliases);
+  }
+
   private static OpenVsxExtensionView view(String version) {
     return view("acme", "demo", version, null);
   }
@@ -232,5 +240,19 @@ class OpenVsxMetadataProjectionTest {
         name + "-" + version + ".vsix", null, null, Map.of(), Instant.EPOCH,
         namespace + "/" + name + "/" + version + "/" + name + "-" + version + ".vsix", 1,
         "sha1", "sha256");
+  }
+
+  @Test
+  void referencesPointAtThisRepositoryAndPlainOnesAreKept() {
+    OpenVsxExtensionView view = view("acme", "demo", "1.0.0", null);
+    OpenVsxExtensionView referencing = new OpenVsxExtensionView(view.namespace(), view.name(),
+        view.version(), null, false, view.fileName(), null, null,
+        Map.of("dependencies", List.of("acme.plain",
+            Map.of("namespace", "acme", "extension", "base", "url", "https://upstream.test/base"))),
+        view.timestamp(), view.storagePath(), 1, null, null, Map.of());
+
+    assertEquals(List.of("acme.plain", Map.of("namespace", "acme", "extension", "base",
+            "url", BASE + "/" + REPO + "/api/acme/base")),
+        metadata.extensionJson(BASE, REPO, List.of(referencing), referencing, null).get("dependencies"));
   }
 }

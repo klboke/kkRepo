@@ -35,7 +35,7 @@ The route table below is derived from the Open VSX OpenAPI document at
 | `GET api/{namespace}/{extension}/{version}` | Specific version metadata |
 | `GET api/{namespace}/{extension}/{version}/file/**` | VSIX bytes or a bounded member extraction |
 | `GET api/{namespace}/{extension}/{targetPlatform}/...` | Target-platform metadata/file variants |
-| `POST api/-/publish?token=...` | Hosted VSIX publication |
+| `POST api/-/publish?token=...` | Hosted VSIX publication; `405` on proxy and group |
 | `POST api/{namespace}/{extension}/delete` | Not implemented in v1; deletion is available through `DELETE` on a concrete package/file path and the admin APIs |
 | `GET`/`POST vscode/gallery/extensionquery` | Gallery query shape; URL parameters and the POST body criteria/page fields are interpreted |
 | `GET vscode/gallery/{namespace}/{extension}/latest` | Gallery extension with the latest release and pre-release of each platform |
@@ -49,15 +49,15 @@ The route table below is derived from the Open VSX OpenAPI document at
 `protocols/openvsx/spec` contains a dependency-free parser (`OpenVsxPathParser`) and identity rules
 (`OpenVsxCoordinates`, `OpenVsxVersions`). It:
 
-- decodes each segment once with `UriPathDecoder`;
-- rejects encoded separators, traversal, empty segments, and control characters;
+- receives the path that the security filter decoded once with `UriPathDecoder`, which rejects
+  encoded separators, so authorization and routing see the same route;
+- rejects traversal, empty segments, and control characters;
 - recognizes the fixed target-platform set from the Open VSX specification;
 - returns `UNKNOWN` for unrecognized routes so the server can produce a 404 without guessing;
 - compares versions with SemVer-like numeric/pre-release ordering and ignores build metadata.
 
 The server never re-derives identity from a filename alone for hosted publication; the VSIX
-`extension/package.json` is authoritative and the submitted filename is only a display/download
-name.
+`extension/package.json` is authoritative and the submitted filename is ignored.
 
 ## Durable model
 
@@ -108,7 +108,11 @@ The VSIX coordinate is immutable. Re-publishing the same version/target platform
 - Members are filtered to online Open VSX repositories and read in order.
 - Version identity is `(namespace, extension, version, targetPlatform)`; first member wins.
 - Metadata is regenerated against the group URL.
-- File requests try each member in order and support nested groups with cycle detection.
+- File requests go to the member that owns the package selected by the merged metadata, so an exact
+  target platform wins over the universal package of an earlier member. Members are tried in order
+  when no metadata matches. Nested groups are supported with cycle detection.
+- An explicit version is resolved through the upstream of each proxy member first.
+- Groups are read-only; there is no write target.
 - No group-specific cache is used; correctness follows from reading the durable member projection.
 
 ## Multi-replica semantics
@@ -136,7 +140,7 @@ The VSIX coordinate is immutable. Re-publishing the same version/target platform
 
 1. Validate against a real `ovsx` client and a VS Code/Code OSS instance in compat-test.
 2. Implement `POST api/{namespace}/{extension}/delete` and version deactivation semantics.
-3. Add target-platform-specific identity tests and a safer component version-key model.
+3. Consider a safer component version-key model for target platforms.
 4. Extend the gallery response metadata for marketplace clients that require additional fields.
 5. Add publisher/namespace ownership and trusted-publishing policy if the product needs it.
 6. Add protocol-aware Nexus migration only if a source holds Open VSX-shaped content; Nexus has no

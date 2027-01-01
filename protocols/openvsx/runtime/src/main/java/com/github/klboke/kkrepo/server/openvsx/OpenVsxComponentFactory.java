@@ -69,16 +69,11 @@ final class OpenVsxComponentFactory {
 
   static String storagePath(OpenVsxVsixInspector.Inspected inspected) {
     return storagePath(inspected.namespace(), inspected.name(), inspected.version(),
-        inspected.targetPlatform(), inspected.fileName());
+        inspected.fileName());
   }
 
   static String storagePath(
-      String namespace, String name, String version, String targetPlatform, String fileName) {
-    String file = fileName == null || fileName.isBlank()
-        ? OpenVsxCoordinates.normalizeName(name) + "-" + version
-            + (targetPlatform == null || targetPlatform.isBlank() ? "" : "-" + targetPlatform)
-            + ".vsix"
-        : fileName;
-    return namespace + "/" + OpenVsxCoordinates.normalizeName(name) + "/" + version + "/" + file;
+      String namespace, String name, String version, String fileName) {
+    return namespace + "/" + OpenVsxCoordinates.normalizeName(name) + "/" + version + "/" + fileName;
   }
 }

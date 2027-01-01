@@ -150,6 +150,25 @@ record OpenVsxExtensionView(
     return targetPlatform == null || targetPlatform.isBlank() || "universal".equals(targetPlatform);
   }
 
+  /** Archive member behind a gallery asset type, or an empty string for an unknown type. */
+  String assetMember(String assetType) {
+    return switch (assetType == null ? "" : assetType) {
+      case "Microsoft.VisualStudio.Services.Icons.Default" -> string(files.get("icon"),
+          string(packageJson.get("icon"), "extension/icon.png"));
+      case "Microsoft.VisualStudio.Services.Content.Details" -> string(
+          files.get("readme"), "extension/README.md");
+      case "Microsoft.VisualStudio.Services.Content.Changelog" -> string(
+          files.get("changelog"), "extension/CHANGELOG.md");
+      case "Microsoft.VisualStudio.Code.Manifest" -> string(
+          files.get("manifest"), "extension/package.json");
+      case "Microsoft.VisualStudio.Services.Content.License" -> string(
+          files.get("license"), "extension/LICENSE");
+      case "Microsoft.VisualStudio.Services.VsixManifest" -> "extension.vsixmanifest";
+      case "Microsoft.VisualStudio.Services.VsixSignature" -> "extension.vsixsignature";
+      default -> "";
+    };
+  }
+
   String versionKey() {
     return OpenVsxComponentFactory.versionKey(version, targetPlatform);
   }

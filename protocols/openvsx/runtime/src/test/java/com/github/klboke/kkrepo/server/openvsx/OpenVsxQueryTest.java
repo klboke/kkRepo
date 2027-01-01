@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.openvsx;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -71,5 +72,35 @@ class OpenVsxQueryTest {
         null, List.of("demo"), "1.0.0", null);
     assertFalse(byNameAndVersion.matches("acme", "demo", "2.0.0"));
     assertTrue(byNameAndVersion.matches("acme", "demo", "1.0.0"));
+  }
+
+  @Test
+  void categoryAndSearchTextComeFromTheirOwnFilterTypes() {
+    OpenVsxQuery query = galleryQuery("{\"filterType\":5,\"value\":\"Themes\"},"
+        + "{\"filterType\":10,\"value\":\"dark\"},{\"filterType\":8,\"value\":\"ignored\"},"
+        + "{\"filterType\":7}");
+
+    assertEquals("Themes", query.category());
+    assertEquals("dark", query.query());
+    assertTrue(query.extensionNames().isEmpty());
+  }
+
+  @Test
+  void pagingParametersAreBoundedAndMalformedOnesIgnored() {
+    var request = new org.springframework.mock.web.MockHttpServletRequest();
+    request.setParameter("size", "5000");
+    request.setParameter("offset", "-3");
+    assertEquals(1000, OpenVsxQuery.from(request).size());
+    assertEquals(0, OpenVsxQuery.from(request).offset());
+    request.setParameter("size", "many");
+    assertEquals(18, OpenVsxQuery.from(request).size());
+  }
+
+  @Test
+  void aNamespaceCriterionExcludesOtherPublishers() {
+    OpenVsxQuery query = new OpenVsxQuery(null, null, null, 18, 0, null, null, false,
+        List.of("acme"), null, null, null);
+    assertTrue(query.matches("Acme", "demo", "1.0.0"));
+    assertFalse(query.matches("other", "demo", "1.0.0"));
   }
 }

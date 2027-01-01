@@ -222,6 +222,31 @@ class ComponentUploadServiceTest {
   }
 
   @Test
+  void openVsxUploadPublishesOneVsixAsTheAuthenticatedUser() throws Exception {
+    var hosted = mock(com.github.klboke.kkrepo.server.openvsx.OpenVsxHostedService.class);
+    RepositoryRuntime runtime = runtime("openvsx-hosted", RepositoryFormat.OPENVSX);
+    ComponentUploadService service = service(
+        runtime, mock(CargoHostedService.class), mock(PubHostedService.class));
+    assertEquals("Open VSX upload service is unavailable", assertThrows(
+        UploadValidationException.class, () -> service.upload(runtime.name(), Map.of(),
+            files("openvsx.asset", "demo.vsix"), PUBLISHER, "ip")).getMessage());
+    service.setOpenVsxHostedService(hosted);
+    assertEquals("Open VSX upload requires a .vsix extension package", assertThrows(
+        UploadValidationException.class, () -> service.upload(runtime.name(), Map.of(),
+            files("openvsx.asset", "demo.zip"), PUBLISHER, "ip")).getMessage());
+    org.mockito.Mockito.verifyNoInteractions(hosted);
+    when(hosted.publish(eq(runtime), any(InputStream.class), eq("alice"), eq("ip"), eq(""),
+        eq(runtime.name()))).thenReturn(
+            new com.github.klboke.kkrepo.server.openvsx.OpenVsxHostedService.Published(
+                null, "acme/demo/1.0.0/demo.vsix"));
+
+    assertEquals(List.of("asset"), service.definition("openvsx").assetFields().stream()
+        .map(UploadFieldDefinition::name).toList());
+    assertEquals(List.of("acme/demo/1.0.0/demo.vsix"), service.upload(runtime.name(), Map.of(),
+        files("openvsx.asset", "Demo.VSIX"), PUBLISHER, "ip").paths());
+  }
+
+  @Test
   void rDefinitionAndDelegationUseTheCanonicalSourcePackagePath() throws Exception {
     RService r = mock(RService.class);
     ComponentUploadService service = service(r);

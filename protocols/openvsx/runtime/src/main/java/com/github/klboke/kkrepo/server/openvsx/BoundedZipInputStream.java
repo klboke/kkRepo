@@ -20,15 +20,7 @@ final class BoundedZipInputStream extends ZipInputStream {
     this.limit = Math.max(1, limit);
   }
 
-  @Override
-  public int read() throws IOException {
-    int value = super.read();
-    if (value >= 0) {
-      count(1);
-    }
-    return value;
-  }
-
+  /** Single-byte reads and skips go through this method too. */
   @Override
   public int read(byte[] buffer, int offset, int length) throws IOException {
     int read = super.read(buffer, offset, length);

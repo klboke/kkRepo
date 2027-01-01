@@ -374,9 +374,13 @@ class OpenVsxHostedServiceTest {
         .thenReturn(List.of(component("acme", "demo", "1.2.3")));
     when(assets.storeHosted(eq(hosted), any(), any(), any(), any(), any(), anyLong(), any(), any()))
         .thenReturn(true);
+    org.mockito.Mockito.doThrow(new IllegalArgumentException("cannot delete"))
+        .when(assets).delete(any(), any());
 
-    assertThrows(IllegalStateException.class, () -> failingService.publish(hosted,
-        new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY));
+    // A failing cleanup does not hide the first failure.
+    assertEquals("cannot project", assertThrows(IllegalStateException.class,
+        () -> failingService.publish(hosted, new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice",
+            "127.0.0.1", BASE, REPOSITORY)).getMessage());
     verify(assets).delete(hosted, "acme/demo/1.2.3/acme.demo-1.2.3.vsix");
   }
 

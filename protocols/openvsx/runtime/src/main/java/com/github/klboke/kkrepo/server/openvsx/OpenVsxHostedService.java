@@ -64,7 +64,7 @@ public class OpenVsxHostedService {
         throw new RepositoryExceptions.BadRequestException(
             "VSIX exceeds the configured maximum extension size");
       }
-      OpenVsxVsixInspector.Inspected inspected = inspector.inspect(temp, null);
+      OpenVsxVsixInspector.Inspected inspected = inspector.inspect(temp);
       String versionKey = OpenVsxComponentFactory.versionKey(
           inspected.version(), inspected.targetPlatform());
       byte[] hash = PersistenceHashes.componentCoordinateHash(
@@ -159,12 +159,12 @@ public class OpenVsxHostedService {
           headOnly);
       case SEARCH -> metadata.json(
           metadata.searchJson(baseUrl, repository,
-              metadata.latestPerExtension(filter(runtime, query)),
+              metadata.latestPerExtension(filter(runtime, query), query.targetPlatform()),
               query.offset(), query.size(), query.includeAllVersions(),
-              filter(runtime, query)), headOnly);
+              query.targetPlatform()), headOnly);
       case QUERY -> metadata.json(
           metadata.queryJson(baseUrl, repository, filter(runtime, query), query.offset(),
-              query.size(), filter(runtime, query)), headOnly);
+              query.size(), filter(runtime, query), query.targetPlatform()), headOnly);
       case VSCODE_QUERY -> metadata.json(
           metadata.vscodeQueryJson(baseUrl, repository, views(runtime), query), headOnly);
       case VSCODE_LATEST -> {
@@ -203,7 +203,7 @@ public class OpenVsxHostedService {
         if (isVsixPackageAsset(path.assetType())) {
           yield assets.serve(runtime, view.storagePath(), headOnly);
         }
-        yield assets.extract(runtime, view.storagePath(), assetMember(path.assetType(), view),
+        yield assets.extract(runtime, view.storagePath(), view.assetMember(path.assetType()),
             headOnly);
       }
       case VSCODE_UNPKG -> {
@@ -296,46 +296,16 @@ public class OpenVsxHostedService {
       RepositoryRuntime runtime, String namespace, String name, String version,
       String targetPlatform) {
     List<OpenVsxExtensionView> views = views(runtime, namespace, name);
-    OpenVsxExtensionView view = version == null
-        ? metadata.latest(views, targetPlatform)
-        : metadata.findVersion(views, version, targetPlatform);
+    OpenVsxExtensionView view = metadata.findVersion(views, version, targetPlatform);
     if (view == null) {
       throw new RepositoryExceptions.NotFoundException(
-          namespace + "/" + name + "/" + (version == null ? "latest" : version));
+          namespace + "/" + name + "/" + version);
     }
     return view;
   }
 
   private static boolean isVsixPackageAsset(String assetType) {
     return "Microsoft.VisualStudio.Services.VSIXPackage".equals(assetType);
-  }
-
-  private static String memberOr(OpenVsxExtensionView view, String key, String fallback) {
-    String member = view.files() == null ? null : view.files().get(key);
-    return member != null && !member.isBlank() ? member : fallback;
-  }
-
-  private static String assetMember(String assetType, OpenVsxExtensionView view) {
-    if (assetType == null) return "";
-    return switch (assetType) {
-      case "Microsoft.VisualStudio.Services.Icons.Default" -> memberOr(view, "icon",
-          stringOr(view.packageJson().get("icon"), "extension/icon.png"));
-      case "Microsoft.VisualStudio.Services.Content.Details" -> memberOr(
-          view, "readme", "extension/README.md");
-      case "Microsoft.VisualStudio.Services.Content.Changelog" -> memberOr(
-          view, "changelog", "extension/CHANGELOG.md");
-      case "Microsoft.VisualStudio.Code.Manifest" -> memberOr(
-          view, "manifest", "extension/package.json");
-      case "Microsoft.VisualStudio.Services.Content.License" -> memberOr(
-          view, "license", "extension/LICENSE");
-      case "Microsoft.VisualStudio.Services.VsixManifest" -> "extension.vsixmanifest";
-      case "Microsoft.VisualStudio.Services.VsixSignature" -> "extension.vsixsignature";
-      default -> "";
-    };
-  }
-
-  private static String stringOr(Object value, String fallback) {
-    return value == null || value.toString().isBlank() ? fallback : value.toString();
   }
 
   private RepositoryResponse info(boolean headOnly) {

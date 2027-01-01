@@ -64,15 +64,99 @@ class OpenVsxProtocolHandlerTest {
   }
 
   @Test
-  void groupPublishIsNotFoundUntilGroupWriteRoutingShips() {
-    RepositoryRuntime groupRuntime = runtime(RepositoryType.GROUP);
+  void onlyHostedRepositoriesAcceptWrites() {
     byte[] body = "vsix".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-
-    org.junit.jupiter.api.Assertions.assertThrows(
-        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException.class,
-        () -> handler.handle(request(groupRuntime, "POST", "api/-/publish", body)));
+    for (RepositoryType type : List.of(RepositoryType.GROUP, RepositoryType.PROXY)) {
+      assertEquals("Open VSX extensions can only be published to a hosted repository",
+          assertRefused(runtime(type), "POST", "api/-/publish", body));
+      assertEquals("Open VSX deletion is only available on hosted repositories",
+          assertRefused(runtime(type), "DELETE", "api/acme/demo/1.0.0/file/demo.vsix", null));
+    }
+    RepositoryRuntime hostedRuntime = runtime(RepositoryType.HOSTED);
+    assertEquals("Use POST api/-/publish to publish an Open VSX extension",
+        assertRefused(hostedRuntime, "PUT", "api/acme/demo", body));
+    assertEquals("Delete a concrete extension version package",
+        assertRefused(hostedRuntime, "DELETE", "api/acme/demo/1.0.0", null));
+    // POST needs ADD, so it must not serve what GET protects with READ.
+    assertEquals("Open VSX does not accept POST on api/acme/demo",
+        assertRefused(hostedRuntime, "POST", "api/acme/demo", body));
 
     verifyNoInteractions(hosted, proxy, group);
+  }
+
+  private String assertRefused(
+      RepositoryRuntime runtime, String method, String path, byte[] body) {
+    return org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.MethodNotAllowed.class,
+        () -> handler.handle(request(runtime, method, path, body))).getMessage();
+  }
+
+  @Test
+  void malformedGalleryRequestsAreBadRequests() {
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED);
+    assertBadRequest(request(runtime, "POST", "vscode/gallery/extensionquery", new byte[1024 * 1024 + 1]));
+    assertBadRequest(request(runtime, "POST", "vscode/gallery/extensionquery", new byte[] {'{'}));
+    assertBadRequest(request(runtime, "GET", "vscode/item"));
+    for (String name : List.of("", "acme", ".demo", "acme.", "acme.de/mo", "a me.demo")) {
+      assertBadRequest(itemRequest(runtime, "vscode/item", name));
+    }
+    verifyNoInteractions(hosted);
+  }
+
+  private void assertBadRequest(RepositoryProtocolRequest request) {
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+        () -> handler.handle(request));
+  }
+
+  @Test
+  void anUnchangedDocumentIsNotSentAgain() throws Exception {
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED);
+    when(hosted.get(eq(runtime), any(), any(), any(), eq("demo"), eq(false)))
+        .thenReturn(RepositoryResponse.ok(new ByteArrayInputStream(new byte[2]), 2,
+            "application/json", "etag", null));
+    RepositoryProtocolRequest request = request(runtime, "GET", "api/acme/demo");
+    ((MockHttpServletRequest) request.servletRequest()).addHeader("If-None-Match", "\"etag\"");
+
+    ResponseEntity<?> response = handler.handle(request);
+
+    assertEquals(304, response.getStatusCode().value());
+    org.junit.jupiter.api.Assertions.assertNull(response.getBody());
+    org.junit.jupiter.api.Assertions.assertNull(response.getHeaders().getContentType());
+  }
+
+  @Test
+  void itemsAreResolvedByTheFacetOfTheRepository() throws Exception {
+    RepositoryRuntime proxyRuntime = runtime(RepositoryType.PROXY);
+    RepositoryRuntime groupRuntime = runtime(RepositoryType.GROUP);
+    when(proxy.getItem(eq(proxyRuntime), eq("acme"), eq("demo"), any(), any(), eq("demo"), eq(false)))
+        .thenReturn(RepositoryResponse.noBody(200));
+    when(group.getItem(eq(groupRuntime), eq("acme"), eq("demo"), any(), any(), eq("demo"), eq(false)))
+        .thenReturn(RepositoryResponse.noBody(200));
+
+    assertEquals(200, handler.handle(
+        itemRequest(proxyRuntime, "vscode/item", "acme.demo")).getStatusCode().value());
+    assertEquals(200, handler.handle(
+        itemRequest(groupRuntime, "vscode/item", "acme.demo")).getStatusCode().value());
+    verifyNoInteractions(hosted);
+  }
+
+  @Test
+  void theAuthenticatedUserIsRecordedAsThePublisher() throws Exception {
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED);
+    when(hosted.publish(eq(runtime), any(), eq("alice"), any(), any(), eq("demo"))).thenReturn(
+        new OpenVsxHostedService.Published(RepositoryResponse.created()
+            .withHeader("Location", "https://repo.test/demo"), "path"));
+    RepositoryProtocolRequest request = request(runtime, "POST", "api/-/publish", new byte[1]);
+    request.servletRequest().setAttribute(
+        com.github.klboke.kkrepo.server.security.AuthenticatedSubject.REQUEST_ATTRIBUTE,
+        new com.github.klboke.kkrepo.server.security.AuthenticatedSubject(
+            "Local", "alice", "local", null, null));
+
+    ResponseEntity<?> response = handler.handle(request);
+
+    assertEquals(201, response.getStatusCode().value());
+    assertEquals(List.of("https://repo.test/demo"), response.getHeaders().get("Location"));
   }
 
   @Test
@@ -99,7 +183,7 @@ class OpenVsxProtocolHandlerTest {
     RepositoryRuntime runtime = runtime(RepositoryType.HOSTED);
     org.junit.jupiter.api.Assertions.assertThrows(
         com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
-        () -> handler.handle(request(runtime, "GET", "api/acme%2Fdemo", null)));
+        () -> handler.handle(request(runtime, "GET", "api/../demo", null)));
   }
 
   @Test
@@ -202,5 +286,23 @@ class OpenVsxProtocolHandlerTest {
     if (content != null) servlet.setContent(content);
     return new RepositoryProtocolRequest(
         runtime, runtime.name(), path, HttpMethod.valueOf(method), servlet, null, null);
+  }
+
+  @Test
+  void anUnusualContentTypeIsPassedThroughAndABrokenBodyIsAnError() throws Exception {
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED);
+    when(hosted.get(eq(runtime), any(), any(), any(), eq("demo"), eq(false)))
+        .thenReturn(RepositoryResponse.ok(
+            new ByteArrayInputStream(new byte[2]), 2, "not a type", null, null));
+    assertEquals(List.of("not a type"),
+        handler.handle(request(runtime, "GET", "api/acme/demo")).getHeaders().get("Content-Type"));
+
+    java.io.InputStream broken = mock(java.io.InputStream.class, invocation -> {
+      throw new java.io.IOException("broken");
+    });
+    when(hosted.get(eq(runtime), any(), any(), any(), eq("demo"), eq(false)))
+        .thenReturn(RepositoryResponse.ok(broken, 2, "application/json", null, null));
+    org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> handler.handle(
+        request(runtime, "POST", "vscode/gallery/extensionquery", new byte[] {'{', '}'})));
   }
 }

@@ -1,14 +1,13 @@
 package com.github.klboke.kkrepo.protocol.openvsx;
 
-import com.github.klboke.kkrepo.core.http.UriPathDecoder;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
 /**
- * One-pass parser for the Open VSX registry API and the VS Code gallery routes.
+ * Parser for the Open VSX registry API and the VS Code gallery routes. The path is decoded once at
+ * the request boundary, so authorization and routing see the same route.
  *
- * <p>The parser is deliberately strict: encoded separators, empty segments, control characters
+ * <p>The parser is deliberately strict: empty segments, control characters, backslashes
  * and traversal segments are rejected before any storage or upstream access. Unknown paths are
  * reported as {@link OpenVsxPath.Kind#UNKNOWN} so callers can return a protocol-shaped 404.
  */
@@ -17,22 +16,21 @@ public final class OpenVsxPathParser {
       "win32-x64", "win32-ia32", "win32-arm64", "linux-x64", "linux-arm64", "linux-armhf",
       "alpine-x64", "alpine-arm64", "darwin-x64", "darwin-arm64", "web", "universal");
 
-  public OpenVsxPath parse(String rawPath) {
-    String raw = rawPath == null ? "" : rawPath;
+  public OpenVsxPath parse(String decodedPath) {
+    String raw = decodedPath == null ? "" : decodedPath;
     while (raw.startsWith("/")) raw = raw.substring(1);
     while (raw.endsWith("/")) raw = raw.substring(0, raw.length() - 1);
     if (raw.isEmpty()) {
       return new OpenVsxPath(OpenVsxPath.Kind.ROOT, "", null, null, null, null, null, null, false);
     }
-    String[] rawSegments = raw.split("/", -1);
-    List<String> segments = new ArrayList<>(rawSegments.length);
-    for (String segment : rawSegments) {
-      if (segment.isEmpty()) {
-        throw new IllegalArgumentException("Invalid Open VSX path: empty segment");
+    List<String> segments = List.of(raw.split("/", -1));
+    for (String segment : segments) {
+      if (segment.isEmpty() || segment.equals(".") || segment.equals("..")
+          || segment.chars().anyMatch(ch -> ch < 0x20 || ch == 0x7f || ch == '\\')) {
+        throw new IllegalArgumentException("Invalid Open VSX path segment");
       }
-      segments.add(UriPathDecoder.decodeSegment(segment));
     }
-    String normalized = String.join("/", segments);
+    String normalized = raw;
 
     if (segments.size() == 1 && segments.getFirst().equals("api")) {
       return path(OpenVsxPath.Kind.UNKNOWN, normalized);

@@ -225,4 +225,30 @@ class OpenVsxAssetSupportTest {
     }
     return out.toByteArray();
   }
+
+  @Test
+  void archivesBeyondTheLimitsAreRefusedInsteadOfRead() throws Exception {
+    stubArchive(OpenVsxTestFixtures.oversizedZip());
+    assertRefused("VSIX payload is too large", "extension/package.json");
+    assertRefused("VSIX payload is too large", "extension/");
+
+    stubArchive(OpenVsxTestFixtures.crowdedZip(100_001));
+    assertRefused("VSIX contains too many entries", "extension/missing");
+    assertRefused("VSIX contains too many entries", "missing/");
+    assertRefused("VSIX directory has too many entries", "extension/");
+
+    ByteArrayOutputStream large = new ByteArrayOutputStream();
+    try (ZipOutputStream zip = new ZipOutputStream(large)) {
+      zip.putNextEntry(new ZipEntry("extension/large.bin"));
+      byte[] block = new byte[1024 * 1024];
+      for (int i = 0; i < 65; i++) zip.write(block);
+    }
+    stubArchive(large.toByteArray());
+    assertRefused("VSIX member is too large", "extension/large.bin");
+  }
+
+  private void assertRefused(String message, String member) {
+    assertEquals(message, assertThrows(RepositoryExceptions.BadRequestException.class,
+        () -> support.extract(runtime, VSIX_PATH, member, false)).getMessage(), member);
+  }
 }

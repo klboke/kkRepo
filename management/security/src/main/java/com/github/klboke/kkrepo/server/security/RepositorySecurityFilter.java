@@ -258,7 +258,9 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
     boolean authenticatedAnonymously = false;
     if (authenticated.isEmpty()) {
       boolean explicitCredential = terraformUrlToken != null
-          || authenticationService.hasPresentedCredentials(request);
+          || authenticationService.hasPresentedCredentials(request)
+          || repository.get().format() == RepositoryFormat.OPENVSX
+              && authenticationService.hasPresentedOpenVsxToken(request);
       // Nexus model: a credential-free request runs as the anonymous user for every action, so
       // its roles alone decide reads, writes and deletes. Denials below challenge for credentials.
       authenticated = !explicitCredential
@@ -319,7 +321,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private static String canonicalRepositoryPath(RepositoryFormat format, String path) {
     return switch (format) {
       case PYPI -> PypiRequestPath.decode(path);
-      case GO, MAVEN2 -> UriPathDecoder.decodePath(path);
+      case GO, MAVEN2, OPENVSX -> UriPathDecoder.decodePath(path);
       case COMPOSER -> COMPOSER_PATH_PARSER.canonicalize(path);
       default -> null;
     };

@@ -5,7 +5,6 @@ import com.github.klboke.kkrepo.protocol.openvsx.OpenVsxVersions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -75,9 +74,9 @@ final class OpenVsxMetadata {
       OpenVsxExtensionView selected,
       String targetPlatform) {
     if (selected == null) return null;
-    // Historical version links are scoped to the requested target platform (the exact build or
-    // its universal package), so a pinned download never crosses platforms.
-    List<OpenVsxExtensionView> scopedVersions = scoped(allVersions, targetPlatform);
+    // Links to other versions stay on the requested platform, or on the one of the selected build.
+    List<OpenVsxExtensionView> scopedVersions = scoped(allVersions, targetPlatform,
+        blank(targetPlatform) ? platform(selected) : targetPlatform);
     Map<String, Object> body = new LinkedHashMap<>(selected.packageFields());
     for (String key : List.of("dependencies", "bundledExtensions")) {
       if (body.get(key) instanceof List<?> references) {
@@ -109,8 +108,9 @@ final class OpenVsxMetadata {
     body.put("files", files(baseUrl, repository, selected));
     body.put("allVersions", allVersionsMap(baseUrl, repository, scopedVersions));
     body.put("allVersionsUrl", baseUrl + "/" + repository + "/api/" + selected.namespace() + "/"
-        + selected.name() + "/versions");
-    body.put("versionAlias", aliases(scopedVersions));
+        + selected.name() + "/" + (blank(targetPlatform) ? "" : targetPlatform + "/")
+        + "versions");
+    body.put("versionAlias", aliases(scopedVersions, selected));
     return body;
   }
 
@@ -151,9 +151,8 @@ final class OpenVsxMetadata {
   Map<String, Object> versionsJson(
       String baseUrl, String repository, List<OpenVsxExtensionView> allVersions, int offset,
       int size, String targetPlatform) {
-    // A target-scoped listing reports only the versions that can serve that platform, filtered
-    // before paging so offset and totalSize agree with the entries.
-    List<OpenVsxExtensionView> ordered = ordered(scoped(allVersions, targetPlatform));
+    // Filtered before paging, so that offset and totalSize agree with the entries.
+    List<OpenVsxExtensionView> ordered = scoped(allVersions, targetPlatform, targetPlatform);
     int from = Math.max(0, Math.min(offset, ordered.size()));
     int to = Math.max(from, Math.min(ordered.size(), from + Math.max(0, size)));
     Map<String, Object> versions = new LinkedHashMap<>();
@@ -169,7 +168,7 @@ final class OpenVsxMetadata {
 
   Map<String, Object> searchJson(
       String baseUrl, String repository, List<OpenVsxExtensionView> latestVersions, int offset,
-      int size, boolean includeAllVersions, List<OpenVsxExtensionView> allVersions) {
+      int size, boolean includeAllVersions, String targetPlatform) {
     List<OpenVsxExtensionView> ordered = latestVersions.stream()
         .sorted(Comparator.comparing(OpenVsxExtensionView::name,
             String.CASE_INSENSITIVE_ORDER))
@@ -194,7 +193,8 @@ final class OpenVsxMetadata {
       entry.put("deprecated", false);
       if (includeAllVersions) {
         entry.put("allVersionsUrl", baseUrl + "/" + repository + "/api/" + view.namespace() + "/"
-            + view.name() + "/version-references");
+            + view.name() + "/" + (blank(targetPlatform) ? "" : targetPlatform + "/")
+            + "version-references");
       }
       entries.add(entry);
     }
@@ -207,7 +207,7 @@ final class OpenVsxMetadata {
 
   Map<String, Object> queryJson(
       String baseUrl, String repository, List<OpenVsxExtensionView> views, int offset, int size,
-      List<OpenVsxExtensionView> allVersions) {
+      List<OpenVsxExtensionView> allVersions, String targetPlatform) {
     int from = Math.max(0, Math.min(offset, views.size()));
     int to = Math.max(from, Math.min(views.size(), from + Math.max(0, size)));
     Map<String, List<OpenVsxExtensionView>> versionsByExtension = new LinkedHashMap<>();
@@ -219,7 +219,8 @@ final class OpenVsxMetadata {
     for (OpenVsxExtensionView view : views.subList(from, to)) {
       List<OpenVsxExtensionView> scoped = versionsByExtension.getOrDefault(
           extensionKey(view), List.of(view));
-      Map<String, Object> json = extensionJson(baseUrl, repository, scoped, view, null);
+      Map<String, Object> json = extensionJson(
+          baseUrl, repository, scoped, view, targetPlatform);
       if (json != null) extensions.add(json);
     }
     Map<String, Object> body = new LinkedHashMap<>();
@@ -237,7 +238,9 @@ final class OpenVsxMetadata {
   Map<String, Object> versionReferencesJson(
       String baseUrl, String repository, List<OpenVsxExtensionView> allVersions, int offset,
       int size, String targetPlatform) {
-    List<OpenVsxExtensionView> ordered = ordered(scoped(allVersions, targetPlatform));
+    // Without a target platform, every build is a reference of its own.
+    List<OpenVsxExtensionView> ordered = blank(targetPlatform)
+        ? ordered(allVersions) : scoped(allVersions, targetPlatform, targetPlatform);
     int from = Math.max(0, Math.min(offset, ordered.size()));
     int to = Math.max(from, Math.min(ordered.size(), from + Math.max(0, size)));
     List<Map<String, Object>> references = new ArrayList<>();
@@ -497,7 +500,8 @@ final class OpenVsxMetadata {
             .findFirst().orElse(null));
   }
 
-  List<OpenVsxExtensionView> latestPerExtension(List<OpenVsxExtensionView> views) {
+  List<OpenVsxExtensionView> latestPerExtension(
+      List<OpenVsxExtensionView> views, String targetPlatform) {
     Map<String, List<OpenVsxExtensionView>> byName = new LinkedHashMap<>();
     for (OpenVsxExtensionView view : views) {
       byName.computeIfAbsent(extensionKey(view), ignored -> new ArrayList<>())
@@ -505,7 +509,7 @@ final class OpenVsxMetadata {
     }
     List<OpenVsxExtensionView> latest = new ArrayList<>();
     for (List<OpenVsxExtensionView> versions : byName.values()) {
-      OpenVsxExtensionView selected = latest(versions, null);
+      OpenVsxExtensionView selected = latest(versions, targetPlatform);
       if (selected != null) latest.add(selected);
     }
     return latest;
@@ -573,33 +577,27 @@ final class OpenVsxMetadata {
   }
 
   /**
-   * Versions that can serve the requested target platform: the exact build wins over the
-   * universal package of the same version. Without a target, one entry per version is kept (the
-   * universal build when one exists). The filter runs before paging and counting.
+   * One build per version: the preferred platform wins, then the universal package. Without a
+   * requested platform, a version that has neither keeps its first build.
    */
-  static List<OpenVsxExtensionView> scoped(
-      List<OpenVsxExtensionView> views, String targetPlatform) {
-    if (targetPlatform == null || targetPlatform.isBlank()
-        || "universal".equals(targetPlatform)) {
-      Map<String, OpenVsxExtensionView> byVersion = new LinkedHashMap<>();
-      // ordered() sorts the universal build of a version before its platform builds.
-      for (OpenVsxExtensionView view : ordered(views)) {
-        byVersion.putIfAbsent(view.version(), view);
-      }
-      return List.copyOf(byVersion.values());
-    }
+  private static List<OpenVsxExtensionView> scoped(
+      List<OpenVsxExtensionView> views, String targetPlatform, String preferredPlatform) {
+    List<OpenVsxExtensionView> ordered = ordered(views);
     Map<String, OpenVsxExtensionView> byVersion = new LinkedHashMap<>();
-    for (OpenVsxExtensionView view : ordered(views)) {
-      if (targetPlatform.equals(view.targetPlatform())) {
-        byVersion.putIfAbsent(view.version(), view);
-      }
+    for (OpenVsxExtensionView view : ordered) {
+      if (platform(view).equals(preferredPlatform)) byVersion.putIfAbsent(view.version(), view);
     }
-    for (OpenVsxExtensionView view : ordered(views)) {
-      if (view.universal()) {
-        byVersion.putIfAbsent(view.version(), view);
-      }
+    for (OpenVsxExtensionView view : ordered) {
+      if (view.universal()) byVersion.putIfAbsent(view.version(), view);
     }
-    return List.copyOf(ordered(List.copyOf(byVersion.values())));
+    if (blank(targetPlatform)) {
+      for (OpenVsxExtensionView view : ordered) byVersion.putIfAbsent(view.version(), view);
+    }
+    return ordered(List.copyOf(byVersion.values()));
+  }
+
+  private static boolean blank(String value) {
+    return value == null || value.isBlank();
   }
 
   private Map<String, String> allVersionsMap(
@@ -611,13 +609,13 @@ final class OpenVsxMetadata {
     return versions;
   }
 
-  private List<String> aliases(List<OpenVsxExtensionView> allVersions) {
+  /** The aliases that currently resolve to the selected version. */
+  private List<String> aliases(
+      List<OpenVsxExtensionView> scopedVersions, OpenVsxExtensionView selected) {
     List<String> aliases = new ArrayList<>();
-    String latest = OpenVsxVersions.latest(
-        allVersions.stream().map(OpenVsxExtensionView::version).distinct().toList());
-    if (latest != null) aliases.add(LATEST);
-    if (allVersions.stream().anyMatch(OpenVsxExtensionView::prerelease)) {
-      aliases.add(PRE_RELEASE);
+    for (String alias : List.of(LATEST, PRE_RELEASE)) {
+      OpenVsxExtensionView target = findVersion(scopedVersions, alias, null);
+      if (target != null && target.version().equals(selected.version())) aliases.add(alias);
     }
     return aliases;
   }
@@ -633,13 +631,5 @@ final class OpenVsxMetadata {
     } catch (NoSuchAlgorithmException error) {
       throw new IllegalStateException(error);
     }
-  }
-
-  static String iso(Instant instant) {
-    return instant == null ? Instant.EPOCH.toString() : instant.toString();
-  }
-
-  static byte[] utf8(String value) {
-    return value.getBytes(StandardCharsets.UTF_8);
   }
 }

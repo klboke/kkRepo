@@ -41,7 +41,7 @@ final class OpenVsxVsixInspector {
     this.objectMapper = objectMapper;
   }
 
-  Inspected inspect(Path file, String submittedFileName) {
+  Inspected inspect(Path file) {
     try (ZipInputStream zip = new BoundedZipInputStream(
         Files.newInputStream(file), MAX_TOTAL_ENTRY_BYTES)) {
       Map<String, byte[]> candidates = new LinkedHashMap<>();
@@ -107,16 +107,16 @@ final class OpenVsxVsixInspector {
         targetPlatform = manifestPlatform(manifest);
       }
       if (!OpenVsxCoordinates.validTargetPlatform(targetPlatform)) {
-        targetPlatform = null;
+        // Published as universal, the build would be offered to every platform.
+        throw new RepositoryExceptions.BadRequestException(
+            "Unsupported target platform: " + targetPlatform);
       }
       Map<String, String> files = resourceFiles(manifestPath, parsed, resourceEntries);
       // vsce --pre-release records the state in the manifest; "preview" is only a gallery label.
       boolean prerelease = manifestPrerelease(manifest) || version.contains("-");
       String platformSuffix = targetPlatform == null || targetPlatform.isBlank()
           || "universal".equals(targetPlatform) ? "" : "-" + targetPlatform;
-      String fileName = submittedFileName == null || submittedFileName.isBlank()
-          ? publisher + "." + name + "-" + version + platformSuffix + ".vsix"
-          : safeFileName(submittedFileName);
+      String fileName = publisher + "." + name + "-" + version + platformSuffix + ".vsix";
       return new Inspected(publisher, name, version, targetPlatform, prerelease, fileName,
           string(parsed.get("displayName")), string(parsed.get("description")), parsed, files);
     } catch (IOException error) {
@@ -211,16 +211,6 @@ final class OpenVsxVsixInspector {
     if (normalized.codePoints().anyMatch(ch -> ch < 0x20 || ch == 0x7f)) {
       throw new RepositoryExceptions.BadRequestException("Unsafe VSIX entry");
     }
-  }
-
-  private static String safeFileName(String value) {
-    String fileName = value.replace('\\', '/');
-    int slash = fileName.lastIndexOf('/');
-    if (slash >= 0) fileName = fileName.substring(slash + 1);
-    if (fileName.isBlank() || fileName.contains("..")) {
-      throw new RepositoryExceptions.BadRequestException("Invalid VSIX file name");
-    }
-    return fileName;
   }
 
   private static byte[] readBounded(InputStream input, int limit) throws IOException {
