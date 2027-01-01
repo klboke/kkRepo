@@ -2109,6 +2109,92 @@ class RepositorySecurityFilterTest {
     assertEquals(action, decisions.permission.action());
   }
 
+  @Test
+  void openVsxGalleryPostRoutesRequireReadButPublishRequiresAdd() throws Exception {
+    assertOpenVsxPostAction("vscode/gallery/extensionquery", PermissionAction.READ);
+    assertOpenVsxPostAction("vscode/item", PermissionAction.READ);
+    assertOpenVsxPostAction("api/-/publish", PermissionAction.ADD);
+  }
+
+  private static void assertOpenVsxPostAction(String path, PermissionAction expected)
+      throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(Optional.empty());
+    authentication.openVsxAuthenticated = Optional.of(subject("alice"));
+    RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.allow());
+    RepositorySecurityFilter filter = filter(
+        authentication,
+        decisions,
+        new FakeRepositoryDao(
+            repository("openvsx-hosted", RepositoryFormat.OPENVSX, RepositoryType.HOSTED)),
+        false);
+    ChainState chain = new ChainState();
+
+    filter.doFilter(
+        request("POST", "/repository/openvsx-hosted/" + path),
+        new ResponseState().proxy(),
+        chain);
+
+    assertEquals(1, chain.calls);
+    assertEquals(expected, decisions.permission.action());
+  }
+
+  @Test
+  void aRejectedOpenVsxTokenDoesNotFallBackToTheAnonymousUser() throws Exception {
+    for (boolean presented : new boolean[] {true, false}) {
+      StubAuthenticationService authentication =
+          new StubAuthenticationService(subject("anonymous"));
+      authentication.anonymousEnabled = true;
+      RepositorySecurityFilter filter = filter(
+          authentication,
+          new RecordingDecisionService(AccessDecision.allow()),
+          new FakeRepositoryDao(
+              repository("openvsx-hosted", RepositoryFormat.OPENVSX, RepositoryType.HOSTED)),
+          true);
+      ResponseState response = new ResponseState();
+      ChainState chain = new ChainState();
+
+      filter.doFilter(
+          request("POST", "/repository/openvsx-hosted/api/-/publish",
+              presented ? Map.of("token", "wrong") : Map.of()),
+          response.proxy(), chain);
+
+      assertEquals(presented ? 0 : 1, authentication.anonymousCalls);
+      assertEquals(presented ? 0 : 1, chain.calls);
+    }
+  }
+
+  /** The filter and the protocol parser must see the same route behind an encoded path. */
+  @Test
+  void encodedOpenVsxRoutesNeedThePermissionOfTheDecodedRoute() throws Exception {
+    assertOpenVsxPostAction("api/%2D/publish", PermissionAction.ADD);
+    assertOpenVsxPostAction("vscode/%69tem", PermissionAction.READ);
+  }
+
+  @Test
+  void unauthenticatedOpenVsxPublishIsChallengedWithTheOpenVsxRealm() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(Optional.empty());
+    RecordingDecisionService decisions =
+        new RecordingDecisionService(AccessDecision.deny("missing add"));
+    RepositorySecurityFilter filter = filter(
+        authentication,
+        decisions,
+        new FakeRepositoryDao(
+            repository("openvsx-hosted", RepositoryFormat.OPENVSX, RepositoryType.HOSTED)),
+        false);
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+
+    filter.doFilter(
+        request("POST", "/repository/openvsx-hosted/api/-/publish"), response.proxy(), chain);
+
+    assertEquals(1, authentication.openVsxCalls);
+    assertEquals(0, chain.calls);
+    assertEquals(HttpServletResponse.SC_UNAUTHORIZED, response.status);
+    assertEquals(
+        "Bearer realm=\"openvsx\", message=\"Authentication required\"",
+        response.headers.get("WWW-Authenticate"));
+  }
+
   private static void assertPubRouteAction(String method, String uri, PermissionAction action) throws Exception {
     StubAuthenticationService authentication = new StubAuthenticationService(Optional.empty());
     authentication.pubAuthenticated = Optional.of(subject("alice"));
@@ -2360,6 +2446,15 @@ class RepositorySecurityFilterTest {
     public Optional<AuthenticatedSubject> authenticatePub(HttpServletRequest request) {
       pubCalls++;
       return pubAuthenticated;
+    }
+
+    private Optional<AuthenticatedSubject> openVsxAuthenticated = Optional.empty();
+    private int openVsxCalls;
+    @Override
+    public Optional<AuthenticatedSubject> authenticateOpenVsx(HttpServletRequest request) {
+      openVsxCalls++;
+      // Mirror the real service: Open VSX credentials first, then normal kkrepo credentials.
+      return openVsxAuthenticated.isPresent() ? openVsxAuthenticated : authenticate(request);
     }
 
     @Override

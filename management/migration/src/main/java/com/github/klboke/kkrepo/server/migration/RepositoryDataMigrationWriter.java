@@ -1460,6 +1460,7 @@ class RepositoryDataMigrationWriter {
       case GITLFS -> "gitlfs";
       case OHPM -> throw new IllegalArgumentException("OHPM requires its independent import workflow");
       case HUGGINGFACE -> "huggingface-model-file";
+      case OPENVSX -> throw new IllegalArgumentException("Open VSX content migration is not supported");
       case RAW -> "asset";
     };
   }

@@ -65,6 +65,7 @@ class SecurityScanCandidateClassifierTest {
             "conans/demo/1.0/acme/stable/revisions/rrev/packages/package/revisions/prev/files/conan_package.tzst",
             "conan"),
         Arguments.of(RepositoryFormat.APT, "pool/d/demo/demo_1.0_amd64.deb", "package"),
+        Arguments.of(RepositoryFormat.OPENVSX, "acme/demo/1.0.0/acme.demo-1.0.0.vsix", "openvsx-extension"),
         Arguments.of(RepositoryFormat.R, "src/contrib/demo_1.0.0.tar.gz", "r"),
         Arguments.of(
             RepositoryFormat.HUGGINGFACE,
@@ -184,6 +185,7 @@ class SecurityScanCandidateClassifierTest {
         Arguments.of(RepositoryFormat.APT, ".apt/snapshots/stable/1/Packages.deb", "metadata"),
         Arguments.of(RepositoryFormat.R, "src/contrib/PACKAGES.gz", "r"),
         Arguments.of(RepositoryFormat.R, "src/contrib/Archive/demo/demo_1.0.0.tar.gz", "r"),
+        Arguments.of(RepositoryFormat.OPENVSX, ".openvsx/meta/acme/demo", "metadata"),
         Arguments.of(RepositoryFormat.NUGET, "registration/demo/index.json", "metadata"),
         Arguments.of(RepositoryFormat.YUM, "repodata/primary.xml.gz", "metadata"));
   }

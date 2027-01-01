@@ -1442,6 +1442,50 @@ class SecurityAuthenticationServiceTest {
   }
 
   @Test
+  void openVsxTokensAreAcceptedWhereItsClientsPresentThem() {
+    FakeSecurityDao dao = new FakeSecurityDao();
+    dao.realm(new SecurityRealmRecord(1L, "local", "LOCAL", "Local", true, 0, Map.of("source", "Local")));
+    dao.user(user(1L, "Local", "alice", NEXUS_SHIRO1_ADMIN123));
+    dao.apiKey(new ApiKeyRecord(40L, "OpenVsxToken", "Local", "alice", "ci", "ACTIVE",
+        SecurityHashing.sha256("vsx-secret"), "OpenVsxToken", Map.of(), "{}",
+        null, null, null, null));
+    var cache = new com.github.klboke.kkrepo.server.support.InMemorySharedCache();
+    var cached = new SecurityAuthenticationService(dao, OBJECT_MAPPER,
+        "X-Nexus-Plus-Token", "nx-anonymous", cache, OutboundRequestPolicy.allowPrivateForTests(),
+        transportFactory, new ApiKeyAuthCache(cache, true, 60, 5),
+        new BasicAuthCache(cache, true, 60, 5), null);
+
+    for (SecurityAuthenticationService service : List.of(service(dao), cached)) {
+      for (HttpServletRequest presented : List.of(
+          openVsxRequest("vsx-secret", Map.of()),
+          openVsxRequest(null, Map.of("Authorization", "Bearer vsx-secret")),
+          openVsxRequest(" ", Map.of("X-API-Key", "vsx-secret")))) {
+        assertEquals(40L, service.authenticateOpenVsx(presented).orElseThrow().apiKeyId());
+        assertTrue(service.hasPresentedOpenVsxToken(presented));
+      }
+      for (String refused : List.of("wrong", "vsx-secret\r", "vsx\nsecret", "x".repeat(4097))) {
+        HttpServletRequest presented = openVsxRequest(refused, Map.of());
+        assertTrue(service.authenticateOpenVsx(presented).isEmpty(), refused);
+        assertTrue(service.hasPresentedOpenVsxToken(presented), refused);
+      }
+      assertFalse(service.hasPresentedOpenVsxToken(openVsxRequest(null, Map.of())));
+      assertTrue(service.authenticateOpenVsx(openVsxRequest(null, Map.of())).isEmpty());
+      // The ordinary credentials still work, and the query parameter stays private to Open VSX.
+      assertEquals("alice", service.authenticateOpenVsx(openVsxRequest(null,
+          Map.of("Authorization", basic("alice", "admin123")))).orElseThrow().userId());
+      assertTrue(service.authenticate(openVsxRequest("vsx-secret", Map.of())).isEmpty());
+    }
+  }
+
+  private static HttpServletRequest openVsxRequest(String token, Map<String, String> headers) {
+    var request = new org.springframework.mock.web.MockHttpServletRequest(
+        "POST", "/repository/openvsx/api/-/publish");
+    if (token != null) request.setParameter("token", token);
+    headers.forEach(request::addHeader);
+    return request;
+  }
+
+  @Test
   void basicUserTokenIsReplayableForTerraformDownloadsAsItself() {
     FakeSecurityDao dao = new FakeSecurityDao();
     dao.user(new SecurityUserRecord(4L, "OIDC", "carol", null, null, "carol@example.com", null,

@@ -324,11 +324,22 @@ public class RepositoryRequestMetricsFilter extends OncePerRequestFilter {
       case ALPINE -> alpineOperation(path, normalizedMethod);
       case R -> rOperation(path, normalizedMethod);
       case HUGGINGFACE -> huggingFaceOperation(path, normalizedMethod);
+      case OPENVSX -> openVsxOperation(path, normalizedMethod);
       case GITLFS -> path.equals("info/lfs/objects/batch") ? "gitlfs_batch"
           : path.endsWith("/verify") ? "gitlfs_verify"
           : "PUT".equals(normalizedMethod) ? "gitlfs_upload" : "gitlfs_download";
       case RAW -> rawOperation(normalizedMethod);
     };
+  }
+
+  private static String openVsxOperation(String path, String method) {
+    if ("POST".equals(method) && path.equals("api/-/publish")) return "openvsx_publish";
+    if (path.endsWith(".vsix") || path.contains("/file/")
+        || path.endsWith("/vspackage") || path.endsWith(".VSIXPackage")) return "openvsx_package";
+    if (path.equals("api/-/search") || path.equals("api/-/query") || path.equals("api/v2/-/query")
+        || path.equals("vscode/gallery/extensionquery")) return "openvsx_search";
+    if (path.startsWith("api/") || path.startsWith("vscode/")) return "openvsx_metadata";
+    return "openvsx_request";
   }
 
   private static String rOperation(String path, String method) {

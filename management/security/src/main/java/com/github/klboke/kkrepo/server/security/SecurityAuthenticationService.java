@@ -284,6 +284,44 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     return authenticate(request);
   }
 
+  /**
+   * Open VSX clients present the personal access token as a query parameter ({@code ?token=}) or
+   * as a Bearer credential, depending on the CLI version. Normal kkrepo credentials remain
+   * available for interactive/browser use.
+   */
+  @Transactional
+  public Optional<AuthenticatedSubject> authenticateOpenVsx(HttpServletRequest request) {
+    Optional<AuthenticatedSubject> apiKey = authenticateOpenVsxApiKey(request);
+    if (apiKey.isPresent()) {
+      return apiKey;
+    }
+    return authenticate(request);
+  }
+
+  /** Unlike other formats, Open VSX also presents credentials outside the standard headers. */
+  public boolean hasPresentedOpenVsxToken(HttpServletRequest request) {
+    return openVsxToken(request) != null;
+  }
+
+  private String openVsxToken(HttpServletRequest request) {
+    String token = request.getParameter("token");
+    if (token == null || token.isBlank()) token = bearerToken(request);
+    if (token == null || token.isBlank()) token = request.getHeader("X-API-Key");
+    return token == null || token.isBlank() ? null : token;
+  }
+
+  private Optional<AuthenticatedSubject> authenticateOpenVsxApiKey(HttpServletRequest request) {
+    String token = openVsxToken(request);
+    if (token == null || token.length() > 4096
+        || token.indexOf('\r') >= 0 || token.indexOf('\n') >= 0) {
+      return Optional.empty();
+    }
+    return apiKeyAuthCache == null
+        ? resolveApiKey(ApiKeyTokenCandidate.fromPresentedOpenVsxToken(token))
+        : apiKeyAuthCache.find("openvsx:" + token,
+            () -> resolveApiKey(ApiKeyTokenCandidate.fromPresentedOpenVsxToken(token)));
+  }
+
   @Transactional
   public Optional<AuthenticatedSubject> authenticatePub(HttpServletRequest request) {
     Optional<AuthenticatedSubject> apiKey = authenticatePubApiKey(request);

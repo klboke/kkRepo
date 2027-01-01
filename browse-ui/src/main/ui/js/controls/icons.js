@@ -18,7 +18,7 @@ function formatBadge(format) {
 const FILE_ICON_RULES = Object.freeze([
   Object.freeze({
     icon: "file-key",
-    suffixes: Object.freeze([".tgz.prov", ".prov", ".asc", ".sig", ".key"]),
+    suffixes: Object.freeze([".tgz.prov", ".prov", ".asc", ".sig", ".key", ".vsix"]),
   }),
   Object.freeze({
     icon: "file-check",
