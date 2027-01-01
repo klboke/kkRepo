@@ -26,6 +26,7 @@ import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
+import com.github.klboke.kkrepo.staging.ContentView;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -69,7 +70,7 @@ class MavenProtocolHandlerTest {
     assertEquals(directory.getHeaders().getContentLength(), head.getHeaders().getContentLength());
     assertNull(head.getBody());
     verifyNoInteractions(hosted, proxy, group);
-    when(hosted.get(eq(repo), any(), eq(true)))
+    when(hosted.get(eq(repo), any(), eq(true), eq(ContentView.LIVE)))
         .thenReturn(RepositoryResponse.noBody(200, 42, "application/java-archive", null, null));
     var artifact = handler.handle(request(repo, HttpMethod.HEAD, ARTIFACT));
     assertEquals(42, artifact.getHeaders().getContentLength());

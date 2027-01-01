@@ -27,7 +27,8 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
  */
 @RestController
 @RequestMapping("${kkrepo.compatibility.repository-url-prefix:/repository}/{name}")
-public class RepositoryProtocolController {
+public class RepositoryProtocolController
+    implements com.github.klboke.kkrepo.server.routing.RepositoryHttpController {
   private final RepositoryProtocolDispatcher protocols;
 
   public RepositoryProtocolController(RepositoryProtocolDispatcher protocols) {

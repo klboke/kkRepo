@@ -23,8 +23,9 @@ import org.springframework.mock.web.MockHttpServletResponse;
 class UploadLimitsFilterTest {
 
   @ParameterizedTest
-  @ValueSource(strings = {"/service/rest/v1/components", "/service/rest/internal/ui/upload/npm-hosted"})
-  void componentUploadLimitStopsTheRequestBeforeStorage(String path) throws Exception {
+  @ValueSource(strings = {"/service/rest/v1/components", "/service/rest/internal/ui/upload/npm-hosted",
+      "/staging/release-1/repository/raw/a.txt"})
+  void uploadLimitStopsTheRequestBeforeStorage(String path) throws Exception {
     UploadLimitsFilter filter = new UploadLimitsFilter(
         8L, new NexusLegacyUiCompatibility(true), mock(RepositoryDao.class));
     MockHttpServletRequest request = new MockHttpServletRequest("POST", path);

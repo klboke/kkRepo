@@ -5,6 +5,7 @@ import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.WritePolicy;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.blob.BufferedUpload;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
@@ -14,6 +15,7 @@ import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.staging.ContentView;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -45,12 +47,17 @@ public class RawHostedService {
   }
 
   public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+    return get(runtime, rawPath, headOnly, ContentView.LIVE);
+  }
+
+  public RepositoryResponse get(
+      RepositoryRuntime runtime, String rawPath, boolean headOnly, ContentView view) {
     ensureHosted(runtime);
     if (isDirectoryRequest(rawPath)) {
-      return getIndex(runtime, rawPath, headOnly);
+      return getIndex(runtime, rawPath, headOnly, view);
     }
     String path = normalizeAssetPath(rawPath);
-    CachedAssetMetadata snapshot = lookupCached(runtime, path)
+    CachedAssetMetadata snapshot = lookup(runtime, path, view)
         .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
     return reader.serveSnapshot(snapshot, headOnly, path, runtime.rawContentDispositionOrDefault());
   }
@@ -71,6 +78,11 @@ public class RawHostedService {
   public Optional<CachedAssetMetadata> findInternal(
       RepositoryRuntime runtime, String rawPath) {
     return lookupCached(runtime, normalizeAssetPath(rawPath));
+  }
+
+  private Optional<CachedAssetMetadata> lookup(
+      RepositoryRuntime runtime, String path, ContentView view) {
+    return view.find(runtime.id(), path).or(() -> lookupCached(runtime, path));
   }
 
   Optional<CachedAssetMetadata> lookupCached(RepositoryRuntime runtime, String path) {
@@ -168,6 +180,27 @@ public class RawHostedService {
         runtime, blobStorage(runtime), requireBlobStore(runtime), path, body, contentType,
         blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp, false);
     return RepositoryResponse.created();
+  }
+
+  /**
+   * Stores bytes for a staging session without creating live repository rows.
+   *
+   * <p>The returned blob is not owned by any asset yet; callers must retain it through
+   * {@code BlobReferenceDao}.
+   */
+  public AssetBlobRecord storeStagedBlob(
+      RepositoryRuntime runtime, String path, InputStream body, String contentType,
+      String createdBy, String createdByIp) {
+    ensureHosted(runtime);
+    return writer.storeStagedBlob(runtime, blobStorage(runtime), requireBlobStore(runtime), path,
+        body, contentType, createdBy, createdByIp);
+  }
+
+  /** Publishes a staged blob in the caller's transaction, see {@link RawAssetWriter}. */
+  boolean publishStagedBlob(RepositoryRuntime runtime, String path, AssetBlobRecord blob,
+      String contentType, boolean replace) {
+    return writer.publishStagedBlob(runtime, blobStorage(runtime), requireBlobStore(runtime), path,
+        blob, contentType, replace);
   }
 
   public RepositoryResponse putInternalWithComponent(
@@ -356,10 +389,11 @@ public class RawHostedService {
     return deleted == 0 ? RepositoryResponse.noBody(404) : RepositoryResponse.noBody(204);
   }
 
-  private RepositoryResponse getIndex(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  private RepositoryResponse getIndex(
+      RepositoryRuntime runtime, String rawPath, boolean headOnly, ContentView view) {
     String base = normalizeDirectoryPath(rawPath);
     for (String candidate : indexCandidates(base)) {
-      Optional<CachedAssetMetadata> snapshot = lookupCached(runtime, candidate);
+      Optional<CachedAssetMetadata> snapshot = lookup(runtime, candidate, view);
       if (snapshot.isPresent()) {
         return reader.serveSnapshot(snapshot.get(), headOnly, candidate, runtime.rawContentDispositionOrDefault());
       }

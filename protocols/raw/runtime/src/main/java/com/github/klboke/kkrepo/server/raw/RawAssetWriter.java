@@ -114,6 +114,83 @@ class RawAssetWriter {
         extraBlobAttributes, createdBy, createdByIp, ComponentBinding.perAsset(), keepResponseFile);
   }
 
+  /**
+   * Stores staged bytes and their blob row without creating a live asset, component, or Browse
+   * node. The caller must publish blob ownership.
+   */
+  AssetBlobRecord storeStagedBlob(
+      RepositoryRuntime runtime,
+      BlobStorage storage,
+      long blobStoreId,
+      String path,
+      InputStream body,
+      String contentType,
+      String createdBy,
+      String createdByIp) {
+    DigestedUpload upload = uploadWithDigests(runtime, storage, blobStoreId, path, body, Map.of());
+    try {
+      AssetBlobRecord blob = executePersist(
+          "Store staged blob " + runtime.name() + "/" + path,
+          () -> persistStagedBlob(blobStoreId, upload, contentType, createdBy, createdByIp));
+      cleanupUnusedUploadedBlob(storage, blobStoreId, upload, blob);
+      return blob;
+    } catch (RuntimeException error) {
+      cleanupUploadedBlob(storage, blobStoreId, upload);
+      throw error;
+    } finally {
+      TempBlobFiles.deleteQuietly(upload.tempFile());
+    }
+  }
+
+  /**
+   * Binds a staged blob to its path like a normal upload, without reading the payload. Returns
+   * false if the path already exists and must not be replaced.
+   */
+  boolean publishStagedBlob(
+      RepositoryRuntime runtime,
+      BlobStorage storage,
+      long blobStoreId,
+      String path,
+      AssetBlobRecord blob,
+      String contentType,
+      boolean replace) {
+    Stored stored = linkExistingBlob(
+        runtime, storage, blobStoreId, path, blob, contentType, blob.createdBy(),
+        blob.createdByIp(), ComponentBinding.perAsset(), path, replace);
+    return replace || stored.created();
+  }
+
+  private AssetBlobRecord persistStagedBlob(
+      long blobStoreId,
+      DigestedUpload upload,
+      String contentType,
+      String createdBy,
+      String createdByIp) {
+    Digests digests = upload.digests();
+    return reusableBlob(blobStoreId, digests.sha256(), digests.size(), Map.of()).orElseGet(() -> {
+      Instant now = Instant.now();
+      BlobReference ref = upload.reference();
+      String blobRef = BlobReferenceCodec.format(ref);
+      return assetDao.insertBlobOrFindExisting(new AssetBlobRecord(
+          null,
+          blobStoreId,
+          blobRef,
+          PersistenceHashes.blobRefHash(blobRef),
+          ref.objectKey(),
+          PersistenceHashes.objectKeyHash(ref.objectKey()),
+          digests.sha1(),
+          digests.sha256(),
+          digests.md5(),
+          digests.size(),
+          contentType,
+          createdBy,
+          createdByIp,
+          now,
+          now,
+          Map.of("sha512", digests.sha512())));
+    });
+  }
+
   Stored writeUnindexed(
       RepositoryRuntime runtime,
       BlobStorage storage,
@@ -342,6 +419,23 @@ class RawAssetWriter {
       ComponentRecord component,
       String browsePath,
       boolean replaceExisting) {
+    return linkExistingBlob(
+        runtime, storage, blobStoreId, path, blob, contentTypeHint, createdBy, createdByIp,
+        ComponentBinding.explicit(component), browsePath, replaceExisting);
+  }
+
+  private Stored linkExistingBlob(
+      RepositoryRuntime runtime,
+      BlobStorage storage,
+      long blobStoreId,
+      String path,
+      AssetBlobRecord blob,
+      String contentTypeHint,
+      String createdBy,
+      String createdByIp,
+      ComponentBinding component,
+      String browsePath,
+      boolean replaceExisting) {
     if (blob == null || blob.id() == null || blob.blobStoreId() != blobStoreId) {
       throw new IllegalArgumentException("An existing blob from the repository blob store is required");
     }
@@ -358,7 +452,7 @@ class RawAssetWriter {
         "Link existing raw blob " + runtime.name() + "/" + path,
         () -> persist(
             runtime, storage, blobStoreId, path, upload, contentTypeHint, Map.of(),
-            createdBy, createdByIp, ComponentBinding.explicit(component), Map.of(), null,
+            createdBy, createdByIp, component, Map.of(), null,
             browsePath, OnConflict.internal(replaceExisting)));
   }
 

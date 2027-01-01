@@ -41,6 +41,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SwiftRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
@@ -272,6 +273,13 @@ public class RepositoryService implements RepositoryQueries {
   @Autowired(required = false)
   void setCleanupPolicyDao(CleanupPolicyDao cleanupPolicies) {
     this.cleanupPolicies = cleanupPolicies;
+  }
+
+  private StagingDao stagingDao;
+
+  @Autowired(required = false)
+  void setStagingDao(StagingDao stagingDao) {
+    this.stagingDao = stagingDao;
   }
 
   public RepositoryService(
@@ -826,12 +834,21 @@ public class RepositoryService implements RepositoryQueries {
     if (expectedId != null && !expectedId.equals(existing.id())) {
       throw new RepositoryNotFoundException(name);
     }
+    // The staging foreign keys to repository are RESTRICT, so the deletion serializes against
+    // registration and freeze on the repository row lock, but it never waits for a busy row:
+    // failing fast leaves the retry to the caller, like the migration cleanup does.
+    if (!repositoryDao.lockRepositoryForDeletion(existing.id())) {
+      throw new RepositoryValidationException(
+          "Repository '" + name + "' is busy; retry the deletion when no upload, staging"
+              + " registration or freeze is reading it");
+    }
     List<RepositoryRecord> groups = repositoryDao.listGroupsContaining(existing.id());
     if (!groups.isEmpty()) {
       throw new RepositoryValidationException(
           "Repository '" + name + "' is a member of group(s): "
               + groups.stream().map(RepositoryRecord::name).toList());
     }
+    requireNoStagingSession(existing);
     if (cleanupPolicies != null && cleanupPolicies.hasRepositoryReferences(existing.id())) {
       throw new RepositoryValidationException(
           "Repository '" + name + "' is referenced by a cleanup policy or active cleanup run. "
@@ -884,6 +901,24 @@ public class RepositoryService implements RepositoryQueries {
     invalidateAuthorizationCacheAfterCommit();
     refreshRepositoryCatalogAfterCommit();
     syncDockerConnectorsAfterCommit(existing.format());
+  }
+
+  /**
+   * Refuses the deletion while an unfinished staging session holds the repository. A finished
+   * session has released its files and memberships, so it never blocks one.
+   */
+  private void requireNoStagingSession(RepositoryRecord existing) {
+    if (stagingDao == null) {
+      return;
+    }
+    List<String> sessions = stagingDao.listSessionsByRepository(existing.id()).stream()
+        .map(session -> session.name() + " (" + session.state() + ")")
+        .toList();
+    if (!sessions.isEmpty()) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT,
+          "Repository '" + existing.name() + "' is part of active staging session(s): " + sessions
+              + ". Cancel or complete the session before deleting the repository.");
+    }
   }
 
   @Transactional

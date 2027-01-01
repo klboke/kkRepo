@@ -11,10 +11,14 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MetadataRebuildDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
+import com.github.klboke.kkrepo.protocol.maven.MavenContentType;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
+import com.github.klboke.kkrepo.protocol.maven.path.ChecksumPayload;
 import com.github.klboke.kkrepo.protocol.maven.path.Coordinates;
+import com.github.klboke.kkrepo.protocol.maven.path.HashType;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.protocol.maven.policy.LayoutPolicy;
@@ -23,8 +27,13 @@ import com.github.klboke.kkrepo.protocol.maven.policy.VersionPolicy;
 import com.github.klboke.kkrepo.protocol.maven.policy.VersionPolicyValidator;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicyGate;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
+import com.github.klboke.kkrepo.staging.ContentView;
 import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -94,17 +103,27 @@ public class MavenHostedService {
   }
 
   public RepositoryResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
-    CachedAssetMetadata snapshot = assetMetadataCache.find(
-        runtime.id(),
-        path.path(),
-        () -> AssetMetadataCache.Loaded.from(
-            assetDao.findAssetByPath(runtime.id(), path.path()), assetDao))
+    return get(runtime, path, headOnly, ContentView.LIVE);
+  }
+
+  public RepositoryResponse get(
+      RepositoryRuntime runtime, MavenPath path, boolean headOnly, ContentView view) {
+    if (view != ContentView.LIVE && parser.isDirectRepositoryMetadata(path)) {
+      Optional<RepositoryResponse> metadata = stagedMetadata(runtime, path, headOnly, view);
+      if (metadata.isPresent()) return metadata.get();
+    }
+    CachedAssetMetadata snapshot = view.find(runtime.id(), path.path())
+        .or(() -> assetMetadataCache.find(
+            runtime.id(),
+            path.path(),
+            () -> AssetMetadataCache.Loaded.from(
+                assetDao.findAssetByPath(runtime.id(), path.path()), assetDao)))
         .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path()));
     AssetBlobRecord blob = snapshot.toBlobRecord();
     if (blob == null) {
       throw new RepositoryExceptions.NotFoundException(path.path());
     }
-    if (downloadPolicy != null) {
+    if (downloadPolicy != null && snapshot.assetId() != ContentView.NO_ASSET) {
       downloadPolicy.beforeReadFromRepository(
           snapshot.assetId(), blob.id(), snapshot.repositoryId());
     }
@@ -121,6 +140,63 @@ public class MavenHostedService {
         blob.size(), snapshot.contentType(), etag, lastModified);
   }
 
+  /** Version list, or one of its checksums, as it will read once the session is promoted. */
+  private Optional<RepositoryResponse> stagedMetadata(
+      RepositoryRuntime runtime, MavenPath path, boolean headOnly, ContentView view) {
+    MetadataPath metadata = MetadataPath.from(path.main().path());
+    if (metadata == null || metadata.baseVersion() != null) return Optional.empty();
+    List<StagingItemRecord> staged = view.items(runtime.id());
+    return metadataService.stagedArtifactMetadata(
+        runtime, metadata.groupId(), metadata.artifactId(), staged).map(xml -> {
+          byte[] body = path.isHash()
+              ? ChecksumPayload.format(digest(path.hashType().javaAlgorithm(), xml)) : xml;
+          String type = path.isHash() ? MavenContentType.CHECKSUM : MavenContentType.XML;
+          String etag = digest(HashType.SHA1.javaAlgorithm(), body);
+          return RepositoryResponse.bytes(200, body, type, etag, Instant.now(), headOnly);
+        });
+  }
+
+  private static String digest(String algorithm, byte[] content) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance(algorithm).digest(content));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("Missing digest algorithm: " + algorithm, e);
+    }
+  }
+
+  /** Refuses a path that an ordinary upload would refuse, whatever the write policy says. */
+  void enforcePath(RepositoryRuntime runtime, MavenPath path) {
+    enforceWriteableMethod(runtime);
+    enforceLayout(runtime, path);
+    enforceVersion(runtime, path);
+  }
+
+  boolean canWrite(RepositoryRuntime runtime, MavenPath path, boolean exists) {
+    return writeGate.canWrite(WritePolicy.parse(runtime.writePolicy()), path, exists);
+  }
+
+  /** True for the version list of an artifact, which {@link #rebuildArtifactMetadata} can build. */
+  boolean isArtifactMetadata(MavenPath path) {
+    MetadataPath metadata = parser.isDirectRepositoryMetadata(path)
+        ? MetadataPath.from(path.main().path()) : null;
+    return metadata != null && metadata.baseVersion() == null;
+  }
+
+  /** Binds a stored blob to its path in the caller's transaction, see {@link MavenAssetWriter}. */
+  boolean linkBlob(RepositoryRuntime runtime, MavenPath path, AssetBlobRecord blob,
+      String contentType, boolean replace) {
+    long blobStoreId = requireBlobStore(runtime);
+    return writer.linkBlob(runtime, blobStorageRegistry.forBlobStoreId(blobStoreId), blobStoreId,
+        path, blob, contentType, replace);
+  }
+
+  /** Queues the version list of the artifact, or builds it now if synchronous rebuild is on. */
+  void rebuildArtifactMetadata(RepositoryRuntime runtime, MavenPath path) {
+    long blobStoreId = requireBlobStore(runtime);
+    rebuildMetadataAfterChange(runtime, blobStorageRegistry.forBlobStoreId(blobStoreId),
+        blobStoreId, path, "system", null);
+  }
+
   public RepositoryResponse put(RepositoryRuntime runtime, MavenPath path, InputStream body,
       String contentTypeHint, String createdBy, String createdByIp) {
     return put(runtime, path, body, contentTypeHint, createdBy, createdByIp, false, false);
@@ -135,9 +211,7 @@ public class MavenHostedService {
   public RepositoryResponse put(RepositoryRuntime runtime, MavenPath path, InputStream body,
       String contentTypeHint, String createdBy, String createdByIp,
       boolean writeChecksumSiblings, boolean rebuildMetadata) {
-    enforceWriteableMethod(runtime);
-    enforceLayout(runtime, path);
-    enforceVersion(runtime, path);
+    enforcePath(runtime, path);
     Optional<AssetRecord> existing = assetDao.findAssetByPath(runtime.id(), path.path());
     WritePolicy policy = WritePolicy.parse(runtime.writePolicy());
     if (!writeGate.canWrite(policy, path, existing.isPresent())) {

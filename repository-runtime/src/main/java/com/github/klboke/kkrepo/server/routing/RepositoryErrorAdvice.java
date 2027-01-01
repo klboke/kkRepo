@@ -11,7 +11,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-@RestControllerAdvice(assignableTypes = RepositoryProtocolController.class)
+@RestControllerAdvice(assignableTypes = {
+    RepositoryProtocolController.class, RepositoryHttpController.class})
 public class RepositoryErrorAdvice {
   @ExceptionHandler(RepositoryExceptions.NotFoundException.class)
   public ResponseEntity<Map<String, Object>> notFound(RepositoryExceptions.NotFoundException e) {

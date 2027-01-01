@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.config;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
+import com.github.klboke.kkrepo.staging.StagingSessions;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Set;
@@ -13,7 +15,7 @@ public final class RepositoryUrlPrefix implements ServletContextInitializer {
   private static final String ATTRIBUTE = RepositoryUrlPrefix.class.getName();
   private static final String DEFAULT = "/repository";
   private static final Set<String> RESERVED = Set.of(
-      "internal", "service", "admin", "browse", "v2", "actuator", "error", ".well-known");
+      "internal", "service", "admin", "browse", "v2", "actuator", "error", "staging", ".well-known");
   private final String prefix;
 
   public RepositoryUrlPrefix(
@@ -33,6 +35,9 @@ public final class RepositoryUrlPrefix implements ServletContextInitializer {
 
   /** Includes the separator preceding the repository name; safe before MVC request context setup. */
   public static String path(HttpServletRequest request) {
+    Object session = request == null
+        ? null : request.getAttribute(RepositoryRequestAttributes.STAGING_SESSION_KEY);
+    if (session != null) return StagingSessions.SESSION_URL_PREFIX + "/" + session + DEFAULT + "/";
     return pathIn(request == null ? null : request.getServletContext());
   }
 

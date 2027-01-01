@@ -18,6 +18,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
+import com.github.klboke.kkrepo.staging.ContentView;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -163,7 +164,8 @@ class RepositoryContentControllerConditionalTest {
     }
 
     @Override
-    public RepositoryResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
+    public RepositoryResponse get(
+        RepositoryRuntime runtime, MavenPath path, boolean headOnly, ContentView view) {
       byte[] bytes = "abcdef".getBytes(StandardCharsets.UTF_8);
       if (headOnly) {
         return RepositoryResponse.noBody(200, bytes.length, "application/octet-stream",

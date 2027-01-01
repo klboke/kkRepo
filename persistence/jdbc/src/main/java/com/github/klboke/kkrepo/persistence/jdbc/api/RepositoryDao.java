@@ -12,6 +12,12 @@ public interface RepositoryDao {
 
   Optional<RepositoryRecord> findById(long id);
 
+  /**
+   * Loads several repositories in one query. Callers that display or authorize a list of targets
+   * must use this instead of resolving each id separately.
+   */
+  List<RepositoryRecord> findByIds(java.util.Collection<Long> ids);
+
   Optional<RepositoryRecord> findByName(String name);
 
   default Map<String, RepositoryRecord> findByNames(List<String> names) {
@@ -22,6 +28,13 @@ public interface RepositoryDao {
 
   /** Lock an existing configuration row until the caller's transaction commits. */
   Optional<RepositoryRecord> lockByName(String name);
+
+  /**
+   * Takes the repository row lock without waiting: returns false when another writer holds it.
+   * Deletion uses this so a busy repository fails fast instead of waiting behind an upload,
+   * migration cleanup or staging registration.
+   */
+  boolean lockRepositoryForDeletion(long repositoryId);
 
   /** Durable repository configuration timestamp used to fence pre-configuration cache entries. */
   Optional<Instant> findUpdatedAt(long id);

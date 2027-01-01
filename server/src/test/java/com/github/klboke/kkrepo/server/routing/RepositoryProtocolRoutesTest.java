@@ -138,7 +138,7 @@ class RepositoryProtocolRoutesTest {
     var hosted = mock(MavenHostedService.class);
     var controller = controller(runtime, services -> services.hosted = hosted);
     var path = "org/demo/demo/1.0/demo-1.0.jar";
-    when(hosted.get(eq(runtime), any(), eq(true)))
+    when(hosted.get(eq(runtime), any(), eq(true), any()))
         .thenReturn(RepositoryResponse.noBody(200, 12, "application/java-archive", null, null));
     when(hosted.delete(eq(runtime), any())).thenReturn(RepositoryResponse.noBody(204));
     assertEquals(12, controller.head("repo", request("HEAD", path)).getHeaders().getContentLength());

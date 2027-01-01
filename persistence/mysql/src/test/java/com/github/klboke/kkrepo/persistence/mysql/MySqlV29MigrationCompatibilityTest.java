@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 
 /** Guards the frozen V1-V29 chain and validates repeat startup after newer migrations. */
 class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
-  private static final int LATEST_MIGRATION = 83;
+  private static final int LATEST_MIGRATION = 84;
   private static final Map<String, String> V29_SHA256 = checksums();
 
   @Test
@@ -53,6 +53,38 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
           AND index_name = 'idx_migration_yum_metadata'
         """, String.class));
     assertEquals(List.of(path), dao.listYumMavenMetadataPaths(id));
+  }
+
+  @Test
+  void hostedStagingCoreCreatesItsTablesAndRestrictsRepositoryDeletion() {
+    Flyway all = migration(null);
+    all.clean();
+    assertEquals(LATEST_MIGRATION, all.migrate().migrationsExecuted);
+    long repo = insertRepository("staging-restrict", "raw");
+    jdbc().update("""
+        INSERT INTO staging_session
+          (name, state, revision, owner_source, owner_user_id, attributes_json)
+        VALUES ('restrict-s', 'OPEN', 0, 'Local', 'admin', JSON_OBJECT())
+        """);
+    long sessionId = jdbc().queryForObject(
+        "SELECT id FROM staging_session WHERE name = 'restrict-s'", Long.class);
+    jdbc().update("""
+        INSERT INTO staging_session_repository (session_id, repository_id, format)
+        VALUES (?, ?, 'raw')
+        """, sessionId, repo);
+    // The membership and item foreign keys to repository are RESTRICT: a code path that misses
+    // the coordination lock must fail at the database, not shorten an active release.
+    org.junit.jupiter.api.Assertions.assertThrows(
+        org.springframework.dao.DataIntegrityViolationException.class,
+        () -> jdbc().update("DELETE FROM repository WHERE id = ?", repo));
+    assertEquals(1, jdbc().queryForObject(
+        "SELECT COUNT(*) FROM repository WHERE id = ?", Integer.class, repo));
+    // Promotion releases the items and memberships, and history keeps the session from blocking.
+    jdbc().update("DELETE FROM staging_session_repository WHERE session_id = ?", sessionId);
+    jdbc().update("DELETE FROM staging_session WHERE id = ?", sessionId);
+    jdbc().update("DELETE FROM repository WHERE id = ?", repo);
+    assertEquals(0, jdbc().queryForObject(
+        "SELECT COUNT(*) FROM repository WHERE id = ?", Integer.class, repo));
   }
 
   @org.junit.jupiter.params.ParameterizedTest

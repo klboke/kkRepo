@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
+import com.github.klboke.kkrepo.staging.ContentView;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -42,8 +43,8 @@ class RepositoryContentControllerRawTest {
     RepositoryResponse head = RepositoryResponse.noBody(200, body.length, "text/html", null, null);
     switch (type) {
       case HOSTED -> {
-        when(hosted.get(runtime, "", false)).thenReturn(get);
-        when(hosted.get(runtime, "", true)).thenReturn(head);
+        when(hosted.get(runtime, "", false, ContentView.LIVE)).thenReturn(get);
+        when(hosted.get(runtime, "", true, ContentView.LIVE)).thenReturn(head);
       }
       case PROXY -> {
         when(proxy.get(runtime, "", false)).thenReturn(get);

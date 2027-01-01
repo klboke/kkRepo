@@ -36,7 +36,7 @@ public class JdbcMetadataRebuildDao implements com.github.klboke.kkrepo.persiste
         jdbcTemplate,
         """
         UPDATE metadata_rebuild_marker
-        SET requested_at = CURRENT_TIMESTAMP, attempts = 0,
+        SET requested_at = CURRENT_TIMESTAMP(3), attempts = 0,
             last_attempted_at = NULL, last_error = NULL
         WHERE repository_id = ? AND scope_key = ?
         """,
@@ -44,7 +44,7 @@ public class JdbcMetadataRebuildDao implements com.github.klboke.kkrepo.persiste
         """
         INSERT INTO metadata_rebuild_marker
           (repository_id, scope_key, requested_at, attempts, last_attempted_at, last_error)
-        VALUES (?, ?, CURRENT_TIMESTAMP, 0, NULL, NULL)
+        VALUES (?, ?, CURRENT_TIMESTAMP(3), 0, NULL, NULL)
         """,
         updateArguments);
   }
