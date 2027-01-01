@@ -1,3 +1,4 @@
+import { urls } from "#ui-shared/urls.js";
 import { escapeHtml, formatDateTime, shortText } from "../controls/display.js";
 import { loadSecurityScanList, securityScanListEndpoints, securityScanState } from "./pages.js";
 import { fetchJson } from "../shell/http.js";
@@ -182,7 +183,7 @@ function renderSecurityScanRuns() {
         <td>${escapeHtml(run.criticalCount)}</td>
         <td>${escapeHtml(run.highCount)}</td>
         <td>${escapeHtml(formatDateTime(run.completedAt))}</td>
-        <td><a class="row-action" href="/internal/security/scanning/sboms/${encodeURIComponent(run.sbomId)}">download</a></td>
+        <td><a class="row-action" href="${urls.path(`/internal/security/scanning/sboms/${encodeURIComponent(run.sbomId)}`)}">download</a></td>
       </tr>`).join("")
       || '<tr><td colspan="9" class="placeholder">No scan runs are visible.</td></tr>';
 }

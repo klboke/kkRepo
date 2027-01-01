@@ -16,6 +16,11 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
+import com.github.klboke.kkrepo.server.cache.NexusCacheType;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
+import com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -63,7 +68,14 @@ import org.springframework.stereotype.Service;
 @Service
 public class GoProxyService {
   @org.springframework.beans.factory.annotation.Autowired
-  private com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService streaming;
+  private ProgressiveProxyService streaming;
+
+  private NexusLikeCacheController tokens;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void setTokens(NexusLikeCacheController tokens) {
+    this.tokens = tokens;
+  }
 
   private static final long[] BACKOFF_SECONDS = {30, 60, 120, 300, 600, 1800};
   private static final int MAX_METADATA_BYTES = 8 * 1024 * 1024;
@@ -152,7 +164,7 @@ public class GoProxyService {
       throw new RepositoryExceptions.MethodNotAllowed("Go proxy requests require a go proxy repository");
     }
     GoPath path = parse(rawPath);
-    if (path.path().endsWith(".zip")) com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.enableRanges(runtime, path.path());
+    if (path.kind() == GoAssetKind.PACKAGE) ProgressiveProxyService.enableRanges(runtime, path.path());
     if (!runtime.minimumReleaseAgeEnabled()) {
       return serve(runtime, path, headOnly);
     }
@@ -177,7 +189,14 @@ public class GoProxyService {
     int ttl = path.metadata()
         ? runtime.metadataMaxAgeMinutesOrDefault()
         : runtime.contentMaxAgeMinutesOrDefault();
-    if (cached.isPresent() && isFresh(cached.get(), ttl, now)) {
+    NexusCacheType type = path.metadata() ? NexusCacheType.METADATA : NexusCacheType.CONTENT;
+    // Bind the response to the generation observed before I/O, including asynchronous publication.
+    var verification = tokens == null ? null : tokens.current(runtime.id(), type, now);
+    var prior = cached.map(snapshot -> NexusLikeCacheInfo.fromAttributes(snapshot.attributes())
+        .orElseGet(() -> new NexusLikeCacheInfo(snapshot.lastUpdatedAt(), "0", type))).orElse(null);
+    boolean invalidated = prior != null && verification != null
+        && !verification.cacheToken().equals(prior.cacheToken());
+    if (prior != null && !invalidated && isFresh(prior, ttl, now)) {
       return serveCached(cached.get(), headOnly, path);
     }
     if (negativeCache.isNotFoundCached(runtime, path.path())) {
@@ -188,7 +207,7 @@ public class GoProxyService {
       throw new RepositoryExceptions.BadUpstreamException(
           "Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
     }
-    return fetchAndCache(runtime, path, cached, headOnly, now);
+    return fetchAndCache(runtime, path, cached, headOnly, now, verification, invalidated);
   }
 
   // ---- minimum release age -------------------------------------------------------------------
@@ -371,11 +390,14 @@ public class GoProxyService {
       GoPath path,
       Optional<CachedAssetMetadata> cached,
       boolean headOnly,
-      Instant now) {
+      Instant now,
+      NexusLikeCacheInfo verification,
+      boolean invalidated) {
     String url = buildRemoteUrl(runtime.proxyRemoteUrl(), path.path());
     String etag = null;
     Instant lastModified = null;
-    if (cached.isPresent() && cached.get().blob() != null) {
+    // A pre-upgrade ZIP may be truncated despite an unchanged upstream validator.
+    if (!invalidated && cached.isPresent() && cached.get().blob() != null) {
       Map<String, Object> attrs = cached.get().blob().attributes();
       etag = stringAttr(attrs, "remoteEtag");
       lastModified = instantAttr(attrs, "remoteLastModified");
@@ -386,21 +408,28 @@ public class GoProxyService {
         .withRepositoryForContent(runtime);
     String negativeToken = negativeCache.captureToken(runtime);
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
+      boolean archive = path.kind() == GoAssetKind.PACKAGE;
+      return ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path.path(), runtime,
-          !headOnly && cached.isEmpty() && path.path().endsWith(".zip"),
-          null, null, result -> {
+          !headOnly && cached.isEmpty() && archive,
+          null, archive ? PackageIntegrity::checkZip : null, result -> {
         int status = result.status();
-        if (status == 304 && cached.isPresent()) {
-          assetDao.touchAssetLastUpdated(cached.get().assetId(), now);
-          assetMetadataCache.touchVerified(runtime.id(), path.path(), now);
+        if (status == 304 && cached.isPresent() && !invalidated) {
+          if (verification == null) {
+            assetDao.touchAssetLastUpdated(cached.get().assetId(), now);
+            assetMetadataCache.touchVerified(runtime.id(), path.path(), now);
+          } else {
+            var attributes = NexusLikeCacheInfo.applyToAttributes(cached.get().attributes(), verification);
+            assetDao.touchAssetLastUpdatedAndAttributes(cached.get().assetId(), now, attributes);
+            assetMetadataCache.touchVerified(runtime.id(), path.path(), now, attributes);
+          }
           proxyStateDao.recordSuccess(runtime.id(), now);
           negativeCache.invalidate(runtime, path.path());
           return serveCached(cached.get(), headOnly, path);
         }
         if (status >= 200 && status < 300) {
           negativeCache.invalidate(runtime, path.path());
-          return persistAndServe(runtime, path, result, headOnly, now);
+          return persistAndServe(runtime, path, result, headOnly, now, verification);
         }
         if (status == 404 || status == 410) {
           proxyStateDao.recordSuccess(runtime.id(), now);
@@ -413,6 +442,9 @@ public class GoProxyService {
         return handleUpstreamFailure(runtime, path, cached, headOnly,
             "Upstream returned " + status, now);
       });
+    } catch (PackageIntegrity.InvalidPackage invalid) {
+      if (cached.isPresent()) return serveCached(cached.get(), headOnly, path);
+      throw new RepositoryExceptions.BadUpstreamException(invalid.getMessage(), invalid);
     } catch (Blocked blocked) {
       if (cached.isPresent()) return serveCached(cached.get(), headOnly, path);
       throw new RepositoryExceptions.NotFoundException(path.path());
@@ -427,14 +459,15 @@ public class GoProxyService {
       GoPath path,
       HttpRemoteFetcher.Result result,
       boolean headOnly,
-      Instant now) {
+      Instant now,
+      NexusLikeCacheInfo verification) {
     long blobStoreId = requireBlobStore(runtime);
     BlobStorage storage = blobStorageRegistry.forBlobStoreId(blobStoreId);
     Map<String, String> extras = new HashMap<>();
     if (result.etag() != null) extras.put("remoteEtag", result.etag());
     if (result.lastModified() != null) extras.put("remoteLastModified", result.lastModified().toString());
     GoAssetWriter.Stored stored = writer.write(
-        runtime, storage, blobStoreId, path, result.body(), extras, !headOnly);
+        runtime, storage, blobStoreId, path, result.body(), extras, !headOnly, verification);
     try {
       if (downloadPolicy != null) {
         downloadPolicy.beforeReadFromRepository(
@@ -505,10 +538,9 @@ public class GoProxyService {
     throw new RepositoryExceptions.BadUpstreamException(error);
   }
 
-  private boolean isFresh(CachedAssetMetadata snapshot, int ttlMinutes, Instant now) {
-    if (snapshot.lastUpdatedAt() == null) return false;
-    if (ttlMinutes < 0) return true;
-    return snapshot.lastUpdatedAt().plusSeconds(ttlMinutes * 60L).isAfter(now);
+  private static boolean isFresh(NexusLikeCacheInfo info, int ttlMinutes, Instant now) {
+    return info.lastVerified() != null && !info.invalidated()
+        && (ttlMinutes < 0 || info.lastVerified().plusSeconds(ttlMinutes * 60L).isAfter(now));
   }
 
   private long requireBlobStore(RepositoryRuntime runtime) {

@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.browse;
 
 import com.github.klboke.kkrepo.server.catalog.BrowseAssetVisibility;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.BlobReference;
@@ -910,7 +910,7 @@ public class BrowseAssetDetailService {
         "application/json",
         null,
         null,
-        RepositoryUrlPrefix.currentPath() + repository.name() + "/config.json",
+        ApplicationUrls.repositoryPath(repository.name()) + "/config.json",
         "kkrepo",
         null,
         Map.of(),

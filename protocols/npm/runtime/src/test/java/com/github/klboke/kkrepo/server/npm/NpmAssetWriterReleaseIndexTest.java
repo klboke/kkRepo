@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -24,20 +25,42 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.protocol.npm.NpmMinimumReleaseAge;
 import com.github.klboke.kkrepo.protocol.npm.NpmPackageId;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 class NpmAssetWriterReleaseIndexTest {
   private static final NpmPackageId PACKAGE = NpmPackageId.parse("demo");
+
+  @Test
+  void verifiesSupportedTarballDigestsBeforeStorage() throws Exception {
+    byte[] bytes = "tarball".getBytes(StandardCharsets.UTF_8);
+    for (String algorithm : List.of("SHA-1", "SHA-256", "SHA-384", "SHA-512")) {
+      var fixture = fixture(true);
+      var hex = HexFormat.of().formatHex(MessageDigest.getInstance(algorithm).digest(bytes));
+      var expected = new PackageIntegrity.Digest(algorithm, Set.of(hex));
+      assertThrows(PackageIntegrity.InvalidPackage.class, () -> fixture.writer.writeTarball(
+          runtime(), fixture.storage, 1L, PACKAGE, "1.0.0", "demo-1.0.0.tgz",
+          new ByteArrayInputStream(new byte[bytes.length]), "application/octet-stream", "proxy",
+          null, Map.of(), false, expected));
+      verify(fixture.storage, never()).putFile(anyString(), anyString(), any(), anyString());
+      assertNotNull(fixture.writer.writeTarball(runtime(), fixture.storage, 1L, PACKAGE, "1.0.0",
+          "demo-1.0.0.tgz", new ByteArrayInputStream(bytes), "application/octet-stream", "proxy",
+          null, Map.of(), false, expected).asset());
+    }
+  }
 
   @Test
   void packageRootOverloadsPersistOrderedReleaseIndexRows() {
@@ -92,7 +115,7 @@ class NpmAssetWriterReleaseIndexTest {
     NpmAssetWriter.Stored stored = fixture.writer.writeTarball(
         runtime(), fixture.storage, 1L, PACKAGE, "1.0.0", "demo-1.0.0.tgz",
         new ByteArrayInputStream("tarball".getBytes(StandardCharsets.UTF_8)),
-        "application/octet-stream", "proxy", "upstream", Map.of(), true);
+        "application/octet-stream", "proxy", "upstream", Map.of(), true, null);
 
     assertNotNull(stored.responseFile());
     assertFalse(stored.responseFile().toFile().isDirectory());

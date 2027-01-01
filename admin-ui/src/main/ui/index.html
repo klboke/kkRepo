@@ -4,17 +4,19 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>kkrepo administration</title>
-    <link rel="icon" type="image/svg+xml" href="/admin/assets/favicon.svg?v=20260609-kl-logo-1">
-    <link id="kkrepo-theme-stylesheet" rel="stylesheet" href="/browse/assets/themes/default.css?v=@assetVersion@">
-    <script src="/login/assets/ui-theme.js?v=@assetVersion@"></script>
-    <script src="/browse/assets/workspace-switch.js?v=@assetVersion@"></script>
-  <link rel="stylesheet" href="/browse/assets/ui-scrollbars.css?v=@assetVersion@">
-    <link rel="stylesheet" href="/browse/assets/format-icons.css?v=@assetVersion@">
-    <link rel="stylesheet" href="/browse/assets/lucide-icons.css?v=@assetVersion@">
+    <link rel="icon" type="image/svg+xml" href="../admin/assets/favicon.svg?v=20260609-kl-logo-1">
+    <link id="kkrepo-theme-stylesheet" rel="stylesheet" href="../browse/assets/themes/default.css?v=@assetVersion@">
+    <script src="../login/assets/urls.js?v=@assetVersion@"></script>
+    <script src="../login/assets/csrf-fetch.js?v=@assetVersion@"></script>
+    <script src="../login/assets/ui-theme.js?v=@assetVersion@"></script>
+    <script src="../browse/assets/workspace-switch.js?v=@assetVersion@"></script>
+  <link rel="stylesheet" href="../browse/assets/ui-scrollbars.css?v=@assetVersion@">
+    <link rel="stylesheet" href="../browse/assets/format-icons.css?v=@assetVersion@">
+    <link rel="stylesheet" href="../browse/assets/lucide-icons.css?v=@assetVersion@">
     <link rel="stylesheet" href="./assets/admin.css?v=@assetVersion@">
-    <link rel="stylesheet" href="/browse/assets/account-menu.css?v=@assetVersion@">
-    <link rel="stylesheet" href="/browse/assets/global-component-search.css?v=@assetVersion@">
-    <link rel="stylesheet" href="/login/assets/delete-confirmation.css?v=@assetVersion@">
+    <link rel="stylesheet" href="../browse/assets/account-menu.css?v=@assetVersion@">
+    <link rel="stylesheet" href="../browse/assets/global-component-search.css?v=@assetVersion@">
+    <link rel="stylesheet" href="../login/assets/delete-confirmation.css?v=@assetVersion@">
   </head>
   <body>
     <div class="nx-shell">
@@ -27,11 +29,11 @@
           </div>
         </div>
         <nav class="workspace-tabs" aria-label="Workspace">
-          <a class="workspace-tab" href="/browse/#browse/welcome">Browse</a>
-          <a class="workspace-tab" href="/admin/" aria-current="page">Admin<span class="workspace-marker" aria-hidden="true"></span></a>
+          <a class="workspace-tab" href="../browse/#browse/welcome">Browse</a>
+          <a class="workspace-tab" href="../admin/" aria-current="page">Admin<span class="workspace-marker" aria-hidden="true"></span></a>
         </nav>
         <div class="top-spacer"></div>
-        <form class="global-component-search" data-global-component-search action="/browse/" method="get" role="search">
+        <form class="global-component-search" data-global-component-search action="../browse/" method="get" role="search">
           <label class="global-component-search-label" for="global-component-search-input">Search components</label>
           <span class="global-component-search-icon lucide-icon icon-search" aria-hidden="true"></span>
           <input id="global-component-search-input" name="q" type="search" placeholder="Search components" autocomplete="off">
@@ -299,13 +301,11 @@
       </form>
     </dialog>
 
-    <script src="/login/assets/csrf-fetch.js?v=@assetVersion@"></script>
-    <script src="/login/assets/safe-return-to.js?v=@assetVersion@"></script>
-    <script src="/login/assets/ui-i18n.js?v=@assetVersion@"></script>
-    <script src="/login/assets/delete-confirmation.js?v=@assetVersion@"></script>
-    <script src="/login/assets/product-update.js?v=@assetVersion@"></script>
+    <script src="../login/assets/ui-i18n.js?v=@assetVersion@"></script>
+    <script src="../login/assets/delete-confirmation.js?v=@assetVersion@"></script>
+    <script src="../login/assets/product-update.js?v=@assetVersion@"></script>
     <script src="./assets/admin-filter.js?v=@assetVersion@"></script>
-    <script src="/browse/assets/global-component-search.js?v=@assetVersion@"></script>
+    <script src="../browse/assets/global-component-search.js?v=@assetVersion@"></script>
     <script type="module" src="./assets/admin.js?v=@assetVersion@"></script>
   </body>
 </html>

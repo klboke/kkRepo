@@ -28,7 +28,7 @@ class BrowseAlpineRepositoryContractTest {
     assertTrue(javascript.contains(
         "format === \"alpine\" && normalized.endsWith(\".apk\")"));
     assertTrue(stylesheet.contains(".format-logo-alpine"));
-    assertTrue(stylesheet.contains("/browse/assets/formats/alpine.svg"));
+    assertTrue(stylesheet.contains("./formats/alpine.svg"));
     assertTrue(browseStylesheet.contains(".tree-icon.icon-file-apk"));
     assertNotNull(getClass().getResource(
         "/META-INF/resources/browse/assets/formats/alpine.svg"));

@@ -1,3 +1,4 @@
+import { urls } from "#ui-shared/urls.js";
 import { usageSnippet } from "../details/pane.js";
 import { currentRepository, repositoryBaseUrl } from "../repositories/list.js";
 import { state } from "../tree/browser.js";
@@ -50,7 +51,7 @@ function alpineUsageDetail(entry, detail = null) {
   if (repo?.type === "hosted") {
     snippets.push(usageSnippet(
       "Publish",
-      `curl --fail --user '<username>:<token>' -F 'alpine.distribution=${distribution}' -F 'alpine.channel=${channel}' -F 'alpine.repositoryArchitecture=${repositoryArchitecture}' -F 'alpine.asset=@package.apk' '${window.location.origin}/service/rest/v1/components?repository=${encodeURIComponent(state.repo)}'`,
+      `curl --fail --user '<username>:<token>' -F 'alpine.distribution=${distribution}' -F 'alpine.channel=${channel}' -F 'alpine.repositoryArchitecture=${repositoryArchitecture}' -F 'alpine.asset=@package.apk' '${urls.absolute("/service/rest/v1/components")}?repository=${encodeURIComponent(state.repo)}'`,
       "The server validates APK v2 members, .PKGINFO, filename, architecture, datahash, and package identity",
     ));
   }

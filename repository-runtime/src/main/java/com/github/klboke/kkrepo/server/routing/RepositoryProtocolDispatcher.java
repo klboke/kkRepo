@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.routing;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.runtime.RepositoryDispatchPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
@@ -130,7 +130,7 @@ public class RepositoryProtocolDispatcher {
         RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH);
     if (normalized instanceof String path) return path;
     String uri = request.getRequestURI();
-    String root = request.getContextPath() + RepositoryUrlPrefix.path(request) + name;
+    String root = ApplicationUrls.repositoryPath(request, name);
     if (uri.equals(root)) return "";
     String prefix = root + "/";
     return uri.startsWith(prefix) ? uri.substring(prefix.length()) : "";

@@ -15,118 +15,118 @@
 
 .format-logo-maven {
   --format-color: #c71a36;
-  --format-logo: url("/browse/assets/formats/maven.svg");
+  --format-logo: url("./formats/maven.svg");
 }
 
 .format-logo-npm {
   --format-color: #cb3837;
-  --format-logo: url("/browse/assets/formats/npm.svg");
+  --format-logo: url("./formats/npm.svg");
 }
 
 .format-logo-ohpm {
-  background: transparent url("/browse/assets/formats/ohpm.png") center / contain no-repeat;
+  background: transparent url("./formats/ohpm.png") center / contain no-repeat;
   -webkit-mask-image: none;
   mask-image: none;
 }
 
 .format-logo-pypi {
   --format-color: #3775a9;
-  --format-logo: url("/browse/assets/formats/pypi.svg");
+  --format-logo: url("./formats/pypi.svg");
 }
 
 .format-logo-cargo {
   --format-color: #292524;
-  --format-logo: url("/browse/assets/formats/cargo.svg");
+  --format-logo: url("./formats/cargo.svg");
 }
 
 .format-logo-pub {
   --format-color: #0175c2;
-  --format-logo: url("/browse/assets/formats/pub.svg");
+  --format-logo: url("./formats/pub.svg");
 }
 
 .format-logo-composer {
   --format-color: #885630;
-  --format-logo: url("/browse/assets/formats/composer.svg");
+  --format-logo: url("./formats/composer.svg");
 }
 
 .format-logo-go {
   --format-color: #00a8cf;
-  --format-logo: url("/browse/assets/formats/go.svg");
+  --format-logo: url("./formats/go.svg");
 }
 
 .format-logo-helm {
   --format-color: #0f1689;
-  --format-logo: url("/browse/assets/formats/helm.svg");
+  --format-logo: url("./formats/helm.svg");
 }
 
 .format-logo-docker {
   --format-color: #2496ed;
-  --format-logo: url("/browse/assets/formats/docker.svg");
+  --format-logo: url("./formats/docker.svg");
 }
 
 .format-logo-nuget {
   --format-color: #004880;
-  --format-logo: url("/browse/assets/formats/nuget.svg");
+  --format-logo: url("./formats/nuget.svg");
 }
 
 .format-logo-rubygems {
   --format-color: #e9573f;
-  --format-logo: url("/browse/assets/formats/rubygems.svg");
+  --format-logo: url("./formats/rubygems.svg");
 }
 
 .format-logo-yum {
   --format-color: #9f3f32;
-  --format-logo: url("/browse/assets/formats/yum.svg");
+  --format-logo: url("./formats/yum.svg");
 }
 
 .format-logo-terraform {
   --format-color: #7b42bc;
-  --format-logo: url("/browse/assets/formats/terraform.svg");
+  --format-logo: url("./formats/terraform.svg");
 }
 
 .format-logo-swift {
   --format-color: #f05138;
-  --format-logo: url("/browse/assets/formats/swift.svg");
+  --format-logo: url("./formats/swift.svg");
 }
 
 .format-logo-ansiblegalaxy {
   --format-color: #111827;
-  --format-logo: url("/browse/assets/formats/ansiblegalaxy.svg");
+  --format-logo: url("./formats/ansiblegalaxy.svg");
 }
 
 .format-logo-conda {
   --format-color: #44a833;
-  --format-logo: url("/browse/assets/formats/conda.svg");
+  --format-logo: url("./formats/conda.svg");
 }
 
 .format-logo-conan {
   --format-color: #6699cb;
-  --format-logo: url("/browse/assets/formats/conan.svg");
+  --format-logo: url("./formats/conan.svg");
 }
 
 .format-logo-apt {
   --format-color: #d70a53;
-  --format-logo: url("/browse/assets/formats/apt.svg");
+  --format-logo: url("./formats/apt.svg");
 }
 
 .format-logo-alpine {
   --format-color: #0d597f;
-  --format-logo: url("/browse/assets/formats/alpine.svg");
+  --format-logo: url("./formats/alpine.svg");
 }
 
 .format-logo-r {
   --format-color: #276dc3;
-  --format-logo: url("/browse/assets/formats/r.svg?v=20261118-mask-1");
+  --format-logo: url("./formats/r.svg?v=20261118-mask-1");
 }
 
 .format-logo-huggingface {
   --format-color: #f1b800;
-  --format-logo: url("/browse/assets/formats/huggingface.svg");
+  --format-logo: url("./formats/huggingface.svg");
 }
 
 .format-logo-raw {
   --format-color: #52625e;
-  --format-logo: url("/browse/assets/formats/raw.svg");
+  --format-logo: url("./formats/raw.svg");
 }
 
 .format-cell {
@@ -151,5 +151,5 @@
 
 .format-logo-gitlfs {
   --format-color: #e55335;
-  --format-logo: url("/browse/assets/formats/gitlfs.svg?v=20261009-mask-1");
+  --format-logo: url("./formats/gitlfs.svg?v=20261009-mask-1");
 }

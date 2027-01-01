@@ -18,6 +18,6 @@ class RepositoryFormContentFilter extends OrderedFormContentFilter {
   @Override
   protected boolean shouldNotFilter(HttpServletRequest request) {
     return request.getRequestURI()
-        .startsWith(request.getContextPath() + RepositoryUrlPrefix.path(request));
+        .startsWith(ApplicationUrls.repositoryPath(request, ""));
   }
 }

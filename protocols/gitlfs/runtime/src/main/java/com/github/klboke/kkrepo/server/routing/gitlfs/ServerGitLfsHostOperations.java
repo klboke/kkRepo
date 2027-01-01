@@ -9,7 +9,7 @@ import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsHostOperations;
 import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsProtocol;
 import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsStoredObject;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.gitlfs.GitLfsAccess;
 import com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService;
 import com.github.klboke.kkrepo.server.routing.PluginRepositoryContext;
@@ -72,8 +72,7 @@ public class ServerGitLfsHostOperations implements GitLfsHostOperations {
     if (!authorized.equals(batch)) {
       throw new GitLfsException(422, "Batch request does not match the authorized request");
     }
-    String base = forwarded.serverBaseUrl(request) + request.getContextPath()
-        + RepositoryUrlPrefix.path(request) + host.runtime().name() + "/";
+    String base = ApplicationUrls.repositoryUrl(request, forwarded, host.runtime().name()) + "/";
     return service.batch(host.runtime(), batch, access.caller(request), base);
   }
 

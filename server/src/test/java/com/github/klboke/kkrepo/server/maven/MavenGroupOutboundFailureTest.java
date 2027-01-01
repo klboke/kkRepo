@@ -94,7 +94,7 @@ class MavenGroupOutboundFailureTest {
   }
 
   private void configure(OutboundRequestPolicy policy) throws Exception {
-    fetcher = new HttpRemoteFetcher(policy, null, transport, "HTTP_1_1", 5, 5, 5, 5, 0);
+    fetcher = new HttpRemoteFetcher(policy, null, transport, 5, 5, 5, 5, 0);
     AssetDao dao = mock(AssetDao.class);
     AssetMetadataCache cache = new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0);
     proxy = new MavenProxyService(dao, null, null, mock(ProxyStateDao.class), fetcher, null, cache);

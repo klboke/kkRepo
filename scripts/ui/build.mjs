@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { assertNoUnresolvedImports, expandCssImports, normalizeLineEndings } from "./css.mjs";
 
 const tooling = dirname(fileURLToPath(import.meta.url));
 const root = resolve(tooling, "../..");
@@ -12,7 +13,7 @@ const moduleDir = join(root, app + "-ui");
 const ui = join(moduleDir, "src/main/ui");
 const out = join(moduleDir, "target/generated-ui/META-INF/resources", app);
 const work = join(moduleDir, "target/ui-tools");
-const read = path => readFileSync(path, "utf8");
+const read = path => normalizeLineEndings(readFileSync(path, "utf8"));
 const digest = data => createHash("sha256").update(data).digest("hex").slice(0, 16);
 
 // Independent Maven reactors (and parallel builds of Admin and Browse) own their install.
@@ -44,8 +45,13 @@ const bundle = await rollup({
 });
 const { output: [entry] } = await bundle.generate({ format: "es" });
 await bundle.close();
-const css = read(join(ui, "styles.css")).replace(/@import "([^"]+)";\n/g, (_, file) =>
-  read(file.startsWith("#ui-shared/") ? join(root, "admin-ui/src/main/ui/shared", file.slice("#ui-shared/".length)) : join(ui, file)));
+function loadCss(file) {
+  if (file.startsWith("#ui-shared/")) return read(join(root, "admin-ui/src/main/ui/shared", file.slice("#ui-shared/".length)));
+  if (/^[a-z][a-z0-9+.-]*:/i.test(file) || file.startsWith("//")) return null;
+  return read(join(ui, file));
+}
+const css = expandCssImports(read(join(ui, "styles.css")), loadCss);
+assertNoUnresolvedImports(css, app);
 mkdirSync(join(out, "assets"), { recursive: true });
 for (const [ext, content] of [["css", css], ["js", entry.code]]) writeFileSync(join(out, "assets", app + "." + ext), content);
 function publicFile(url) {

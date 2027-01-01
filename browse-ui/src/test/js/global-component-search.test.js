@@ -4,6 +4,7 @@ const { resolve } = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
+globalThis.kkrepoUrls = require("../../../../scripts/ui/fixture-urls.cjs")();
 const globalSearch = require(resolve(
   __dirname,
   "../../main/resources/META-INF/resources/browse/assets/global-component-search.js",

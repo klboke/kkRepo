@@ -15,6 +15,7 @@ import com.github.klboke.kkrepo.core.RepositoryRecipes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.server.alpine.AlpineSigningService;
+import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.yum.YumSigningService;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StorageStatisticsDao;
@@ -45,7 +46,7 @@ class NexusRepositoryControllerTest {
   private final RepositoryService service = RepositoryServiceTest.emptyService();
   private final SecurityManagementService security = mock(SecurityManagementService.class);
   private final NexusRepositoryController controller = new NexusRepositoryController(service,
-      security, new StorageStatisticsService(mock(StorageStatisticsDao.class)));
+      security, new StorageStatisticsService(mock(StorageStatisticsDao.class)), new ForwardedHeaderPolicy(""));
   private final MockHttpServletRequest request = new MockHttpServletRequest();
 
   @BeforeEach

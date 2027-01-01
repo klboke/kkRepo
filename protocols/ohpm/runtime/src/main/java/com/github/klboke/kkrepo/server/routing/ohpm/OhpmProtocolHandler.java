@@ -15,7 +15,7 @@ import com.github.klboke.kkrepo.protocol.ohpm.OhpmPath;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmLoginRequest;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPathParser;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmUnpublishRequest;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -109,8 +109,7 @@ public class OhpmProtocolHandler implements LegacyRepositoryProtocolHandler {
       }
       if (!context.runtime().online()) throw new OhpmException(503, "Repository is offline");
       boolean head = context.method() == HttpMethod.HEAD;
-      String base = forwarded.serverBaseUrl(request) + request.getContextPath()
-          + RepositoryUrlPrefix.path(request) + context.runtime().name();
+      String base = ApplicationUrls.repositoryUrl(request, forwarded, context.runtime().name());
       if (path.kind() == OhpmPath.Kind.METADATA) {
         return read(request, context.runtime().isGroup()
             ? group.metadata(context.runtime(), path.packageId(), base, head) : context.runtime().isProxy()

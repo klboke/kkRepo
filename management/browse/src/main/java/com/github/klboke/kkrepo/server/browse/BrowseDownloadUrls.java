@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.browse;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import java.nio.charset.StandardCharsets;
 import org.springframework.web.util.UriUtils;
@@ -11,7 +11,7 @@ final class BrowseDownloadUrls {
   }
 
   static String asset(RepositoryRecord visible, String path) {
-    String prefix = RepositoryUrlPrefix.currentPath() + visible.name() + "/";
+    String prefix = ApplicationUrls.repositoryPath(visible.name()) + "/";
     return prefix + encodePath(visible.format(), path);
   }
 

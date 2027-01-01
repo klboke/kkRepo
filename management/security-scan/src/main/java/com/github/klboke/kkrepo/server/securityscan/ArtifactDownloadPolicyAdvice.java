@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.securityscan;
 import com.github.klboke.kkrepo.server.cleanup.CleanupUsageUnavailableException;
 import com.github.klboke.kkrepo.protocol.docker.DockerConstants;
 import com.github.klboke.kkrepo.protocol.docker.DockerErrorCode;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -39,8 +40,7 @@ public class ArtifactDownloadPolicyAdvice {
     if (failure.pending()) {
       response.header(HttpHeaders.RETRY_AFTER, Integer.toString(failure.retryAfterSeconds()));
     }
-    String path = request == null ? "" : request.getRequestURI();
-    if (path.startsWith("/v2/")) {
+    if (request != null && request.getRequestURI().startsWith(ApplicationUrls.path(request, "/v2/"))) {
       return response
           .header(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION)
           .contentType(MediaType.APPLICATION_JSON)

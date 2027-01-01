@@ -8,9 +8,6 @@ const assertSharedScriptOrder = require("../../../../scripts/ui/assert-entrypoin
 
 const resources = resolve(__dirname, "../../../target/generated-ui/META-INF/resources/browse");
 
-const safeReturnToSource = readFileSync(resolve(__dirname,
-  "../../../../admin-ui/src/main/resources/META-INF/resources/login/assets/safe-return-to.js"), "utf8");
-
 const extractFunction = name => declarations(name);
 
 function deferred() {
@@ -63,7 +60,6 @@ function start(hash) {
     renderUpload: () => {}, ensureUploadableRepositories: () => {}, renderMyToken: () => {},
     openPendingLoginIfRequested: () => {},
   });
-  vm.runInContext(safeReturnToSource, context);
   vm.runInContext([
     "parseBrowseHash", "pushBrowseRoute", "canonicalizeBrowseRoute", "repositoryExists",
     "showWelcome", "showUpload", "showMyToken", "applyHashRoute", "bootstrap",

@@ -48,6 +48,24 @@ server {
 
 管理端口通常是 `8081`，应保持内网可见。公网反向代理应转发到应用端口，通常是 `8080`。
 
+## 应用上下文路径
+
+设置 `KKREPO_CONTEXT_PATH=/kkrepo` 后，用下面的配置替换上例的 `location /`。将原来的 `proxy_http_version` 和 `proxy_set_header` 指令移到 `server` 层，供两个入口共用。`/kkrepo/` 对应的 `proxy_pass` 末尾不要加斜杠，这样才能保留完整路径。代理不能剥离前缀，也不能只传 `X-Forwarded-Prefix`。
+
+```nginx
+location /kkrepo/ {
+    proxy_pass http://kkrepo_app;
+}
+
+location /v2/ {
+    proxy_pass http://kkrepo_app/kkrepo/v2/;
+}
+```
+
+第二个入口按需配置。[Docker 客户端](https://docs.docker.com/reference/cli/docker/login/)以主机名和可选端口连接，从 `/v2/` 开始访问。请在镜像仓库所在主机保留这个入口。如果它已被其他镜像仓库占用，请使用独立的端口或主机。代理还需要转发带上下文路径的令牌和上传地址。使用 OCI 扫描时，请把 `KKREPO_SECURITY_SCANNING_OCI_REGISTRY_URL` 指向扫描器能访问的、提供根路径 `/v2/` 的入口。
+
+使用 OIDC 时，请在 `KKREPO_EXTERNAL_BASE_URL` 中包含部署路径（如 `https://nexus.example.com/kkrepo`），或显式设置重定向地址，并在身份提供商注册 `https://nexus.example.com/kkrepo/internal/security/oidc/callback`。
+
 ## kkRepo 配置
 
 把 `KKREPO_TRUSTED_PROXIES` 设置成逗号分隔的代理精确 IP 地址或 IPv4/IPv6 CIDR 网段列表。配置匹配直接连接 kkRepo 的代理地址 `request.getRemoteAddr()`，不会通过 `X-Forwarded-For` 中的地址建立信任。现有的主机名配置仍然可用，在启动时解析为一个地址。

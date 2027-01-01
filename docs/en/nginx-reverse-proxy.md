@@ -48,6 +48,24 @@ Preserve the original path. Do not rewrite `/repository/<repo>/...`, `/admin/`, 
 
 Keep the management port, usually `8081`, private. The public reverse proxy should route to the application port, usually `8080`.
 
+## Application context path
+
+With `KKREPO_CONTEXT_PATH=/kkrepo`, replace the `location /` block above with the following blocks. Move its `proxy_http_version` and `proxy_set_header` directives to the `server` block so both locations inherit them. Keep `proxy_pass` free of a trailing slash for `/kkrepo/` to preserve the entire path. A proxy that strips the prefix or only sends `X-Forwarded-Prefix` will not work.
+
+```nginx
+location /kkrepo/ {
+    proxy_pass http://kkrepo_app;
+}
+
+location /v2/ {
+    proxy_pass http://kkrepo_app/kkrepo/v2/;
+}
+```
+
+The second block is optional. [Docker clients](https://docs.docker.com/reference/cli/docker/login/) connect to a host and optional port and start at `/v2/`. Keep that entry point available on the registry host. If another registry already owns it, use a separate registry port or host. The proxy must also pass the mounted token and upload URLs. For OCI scanning, point `KKREPO_SECURITY_SCANNING_OCI_REGISTRY_URL` at an endpoint that exposes `/v2/` to the scanner.
+
+For OIDC, include the mount in `KKREPO_EXTERNAL_BASE_URL` (for example `https://nexus.example.com/kkrepo`) or set an explicit redirect URI. Register `https://nexus.example.com/kkrepo/internal/security/oidc/callback` with the provider.
+
 ## kkRepo Settings
 
 Set `KKREPO_TRUSTED_PROXIES` to a comma-separated list of exact proxy IP addresses or IPv4/IPv6 CIDR ranges. Entries match the immediate proxy connection's `request.getRemoteAddr()`, not addresses supplied in `X-Forwarded-For`. Existing hostname entries remain supported and resolve to one address at startup.

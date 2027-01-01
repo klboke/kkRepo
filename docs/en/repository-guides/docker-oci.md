@@ -122,6 +122,55 @@ prefix `/v2/` in `docker pull`, `docker tag`, or `docker push` arguments. Global
 Docker tags from the shared database, including existing tags, with repository and content-selector
 permissions applied. Search by image name, tag, or manifest digest; deleted tags disappear.
 
+## Check Docker read selectors before upgrading
+
+**Breaking change.** When pulling `team/app:1.0`, v1.9.0 evaluated the image name `team/app`.
+Following [Nexus Docker pull semantics](https://help.sonatype.com/en/content-selectors-and-docker.html),
+kkRepo now evaluates each repository-relative request path, such as `/v2/team/app/manifests/1.0`
+and `/v2/team/app/blobs/<digest>`. The same rule applies to existing and new selectors.
+Upgrading leaves stored expressions unchanged. Repository-wide reads and format-only selectors need no changes.
+
+Before upgrading, check selectors that grant Docker `read`, including those assigned to the anonymous
+account. Existing expressions can cause 401 responses or broaden access. For example,
+`path != "/team/tool"` no longer excludes manifests and blobs for that image. Prefer explicit grants
+for the intended images. These examples cover pulls only.
+
+- For just `team/app`, replace `path == "/team/app"` with
+  `format == "docker" and path =~ "^/v2/team/app/(manifests|blobs)/[^/]+$"`.
+- For all images under `team/`, replace `path =^ "/team/"` with
+  `format == "docker" and path =~ "^/v2/team/.+/(manifests|blobs)/[^/]+$"`.
+  The `.+` requires a name below the namespace. A simple `path =^ "/v2/team/"` would also match
+  the root image named `team`.
+
+For tag lists or referrers, also match `/v2/<image>/tags/list` or `/v2/<image>/referrers/<digest>`.
+If a privilege also grants writes, move Docker `read` to a separate privilege with the new selector
+and keep the write actions on the original privilege.
+Test in staging first. Once all replicas are upgraded, sign in again as a restricted user and verify
+both an allowed and a denied pull.
+
+## Allow pulls of root images only
+
+To allow `app:1.0` and exclude `team/app:1.0`, grant only `read` on the target repository with this
+[content selector](../content-selectors.md).
+
+```text
+format == "docker" and (
+  path =~ "^/v2/[^/]+/(manifests|blobs)/[^/]+$" or
+  path =~ "^/docker/manifests/[^/]+/sha256/[^/]+$"
+)
+```
+
+The first rule matches manifest requests by tag or digest, image configurations and layers.
+Both dedicated connectors and shared routes use the repository-relative `/v2/<image>/...` path.
+The shared route removes the repository prefix before matching. The second rule matches stored
+manifests in the preview. The registry checks each manifest and blob request separately. A successful
+`docker login` only confirms authentication. Pulls need no additional `browse` grant. This example
+does not grant tag listing, push or delete access.
+
+For anonymous pulls, assign the role to the anonymous account and enable anonymous access.
+Review all roles, including the default role for signed-in users. Repository-wide read permissions
+from other roles remain effective.
+
 ## Push and pull through one group connector
 
 In **Group members**, move a direct Docker hosted member to the top, then select it under

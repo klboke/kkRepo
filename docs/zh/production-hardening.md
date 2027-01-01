@@ -248,6 +248,7 @@ KKREPO_CATALOG_CACHE_BROADCAST_BACKEND=mysql
 - 在 staging 环境使用接近生产的数据形态测试新版本。
 - 确认 Flyway migration 符合预期。
 - 执行代表性的客户端 pull 和 push。
+- 检查 [Docker 读取选择器](repository-guides/docker-oci.md#升级前检查-docker-读取规则)。升级后按 Registry V2 请求路径匹配，旧的镜像名条件可能缩小或扩大读取范围。
 - 对 Composer / PHP 执行 hosted archive 上传和 group `composer install --prefer-dist`，同时验证 `packages.json`、p2 metadata、dist 下载、HTTP Basic 和 lock replay。
 - 对 Terraform 上传 hosted module/provider，并使用 Terraform 0.13 与当前稳定版从 group 执行 `terraform init`；验证 proxy Provider、SHA256SUMS、detached signature、lock file，以及诊断信息中的 URL token 脱敏。
 - 对 Ansible 使用 2.9 和当前 ansible-core 构建/发布 collection，再通过 group 安装其依赖；验证重复版本拒绝、proxy install、artifact SHA-256、import task 恢复和另一副本读取。

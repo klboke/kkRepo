@@ -110,6 +110,46 @@ Browse 中复制的镜像引用只包含 registry 主机、可选端口、仓库
 前缀 `/v2/`。全局搜索从共享数据库读取当前 Docker tag，已有镜像无需重新推送；仓库权限和
 内容选择器权限仍然生效。支持按镜像名、tag 或 manifest digest 搜索，删除 tag 后搜索结果同步更新。
 
+## 升级前检查 Docker 读取规则
+
+**不兼容变更。** v1.9.0 拉取 `team/app:1.0` 时，内容选择器按镜像名 `team/app` 判断。
+现在遵循 [Nexus 的 Docker 拉取规则](https://help.sonatype.com/en/content-selectors-and-docker.html)，
+按仓库内的请求路径逐次判断，例如 `/v2/team/app/manifests/1.0` 和 `/v2/team/app/blobs/<digest>`。
+新旧选择器使用同一规则，升级不会自动改写表达式。整仓库读取权限和仅按格式匹配的选择器无需调整。
+
+升级前，检查授予 Docker `read` 的选择器，包括匿名账号使用的选择器。旧规则可能导致拉取返回 401，
+也可能扩大读取范围。例如，`path != "/team/tool"` 无法继续排除该镜像的 manifest 和 blob。
+建议改用明确列出允许范围的规则。以下示例只授权拉取。
+
+- 只允许 `team/app` 时，将 `path == "/team/app"` 改为
+  `format == "docker" and path =~ "^/v2/team/app/(manifests|blobs)/[^/]+$"`。
+- 允许 `team/` 下的所有镜像时，将 `path =^ "/team/"` 改为
+  `format == "docker" and path =~ "^/v2/team/.+/(manifests|blobs)/[^/]+$"`。
+  其中 `.+` 要求命名空间后还有镜像名。只用 `path =^ "/v2/team/"` 还会匹配名为 `team` 的根镜像。
+
+如需列出标签或查询 OCI 引用，还要匹配 `/v2/<image>/tags/list` 或 `/v2/<image>/referrers/<digest>`。
+如果同一权限还包含写操作，可将 Docker `read` 拆到使用新选择器的独立权限中，原权限保留写操作。
+先在预发布环境验证。所有副本升级完成后，用受限账号重新登录，分别试拉一个应允许和一个应拒绝的镜像。
+
+## 只允许拉取根级镜像
+
+要允许拉取 `app:1.0` 并排除 `team/app:1.0`，可以为指定仓库创建以下[内容选择器](../content-selectors.md)，只授予 `read`。
+
+```text
+format == "docker" and (
+  path =~ "^/v2/[^/]+/(manifests|blobs)/[^/]+$" or
+  path =~ "^/docker/manifests/[^/]+/sha256/[^/]+$"
+)
+```
+
+第一条路径匹配客户端按标签或摘要读取的 manifest、配置和镜像层。独立端口和共享入口都使用
+仓库内的 `/v2/<image>/...` 路径，共享入口的仓库名前缀在匹配前已移除。第二条路径用于在
+预览中匹配已存储的 manifest。预览命中只说明资产可匹配，实际拉取还会逐个检查请求。
+`docker login` 成功只表示身份验证通过。拉取无需额外授予 `browse`，此示例也不授予列出标签、推送或删除权限。
+
+如需匿名拉取，将该角色分配给匿名账号并启用匿名访问。检查账号的所有角色，包括已登录用户的默认角色。
+其他角色授予的全仓库读取权限仍然有效。
+
 ## 使用一个 Group 连接器推送和拉取
 
 在「组成员」中将直属 Docker 托管仓库移到首位，再从「可写仓库」中选中它。只需给 Group 开启 5000 端口，

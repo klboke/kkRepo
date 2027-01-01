@@ -6,6 +6,12 @@
     window.__nexusPlusCsrfFetchInstalled = true;
     const nativeFetch = window.fetch.bind(window);
     window.fetch = (input, init = {}) => {
+      // Only application API paths are relative to the mount. Leave external URLs,
+      // Request objects and server-provided repository/download URLs untouched.
+      if (typeof input === "string"
+          && (input.startsWith("/internal/") || input.startsWith("/service/rest/"))) {
+        input = window.kkrepoUrls.path(input);
+      }
       const method = String(init.method || "GET").toUpperCase();
       if (["POST", "PUT", "PATCH", "DELETE", "MKCOL"].includes(method) && sameOrigin(input)) {
         const token = csrfToken();
@@ -20,7 +26,7 @@
   }
 
   function sameOrigin(input) {
-    const url = typeof input === "string" ? input : input.url;
+    const url = typeof input === "string" || input instanceof URL ? input : input.url;
     return new URL(url, window.location.origin).origin === window.location.origin;
   }
 

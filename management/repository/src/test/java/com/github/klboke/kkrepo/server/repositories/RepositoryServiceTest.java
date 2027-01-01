@@ -1018,7 +1018,7 @@ class RepositoryServiceTest {
     repositories.replaceMembers(65L, List.of(62L, 66L));
     var watermark = new InMemoryVersionWatermark();
     var service = new RepositoryService(repositories, new StubBlobStoreDao(), null,
-        new RepositoryRuntimeRegistry(repositories, 0), new NexusLikeCacheController(watermark, 60), "/repository");
+        new RepositoryRuntimeRegistry(repositories, 0), new NexusLikeCacheController(watermark, 60));
 
     service.invalidateCache(service.get("all"));
 
@@ -1040,8 +1040,7 @@ class RepositoryServiceTest {
         new StubBlobStoreDao(),
         null,
         new RepositoryRuntimeRegistry(repositories, 0),
-        new NexusLikeCacheController(watermark, 60),
-        "/repository");
+        new NexusLikeCacheController(watermark, 60));
 
     service.update("maven-releases",
         new UpdateCommand(false, null, null, null, null, null, null, null, null));
@@ -2376,8 +2375,7 @@ class RepositoryServiceTest {
         repositories,
         new StubBlobStoreDao(),
         new StubSecurityDao(),
-        runtimes,
-        "/repository");
+        runtimes);
 
     RepositoryView created = service.create(new CreateCommand(
         "swift-proxy",
@@ -2937,8 +2935,7 @@ class RepositoryServiceTest {
         repositories,
         new StubBlobStoreDao(),
         new StubSecurityDao(),
-        new RepositoryRuntimeRegistry(repositories, 0),
-        "/repository");
+        new RepositoryRuntimeRegistry(repositories, 0));
   }
 
   private static void assertInvalidApt(RepositoryType type, AptSettings settings) {
@@ -3046,8 +3043,7 @@ class RepositoryServiceTest {
         new StubBlobStoreDao(),
         new StubSecurityDao(),
         new RepositoryRuntimeRegistry(repositories, 0),
-        factory,
-        "/repository");
+        factory);
   }
 
   private static RepositoryService service(StubRepositoryDao repositories, int serverPort, int managementPort) {
@@ -3056,7 +3052,6 @@ class RepositoryServiceTest {
         new StubBlobStoreDao(),
         new StubSecurityDao(),
         new RepositoryRuntimeRegistry(repositories, 0),
-        "/repository",
         serverPort,
         managementPort);
   }

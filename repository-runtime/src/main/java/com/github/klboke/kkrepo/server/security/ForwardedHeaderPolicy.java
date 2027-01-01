@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.security;
 
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.InetAddress;
@@ -12,7 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
-public class ForwardedHeaderPolicy {
+public class ForwardedHeaderPolicy implements ApplicationUrls.Origin {
   private final Set<String> trustedProxies;
   private final List<IpNetwork> trustedNetworks;
 
@@ -102,6 +103,7 @@ public class ForwardedHeaderPolicy {
     return new ClientAddress(client, false);
   }
 
+  @Override
   public String serverBaseUrl(HttpServletRequest request) {
     boolean trustedForwarded = trusted(request);
     String forwardedProto = trustedForwarded ? firstHeader(request, "X-Forwarded-Proto", null) : null;
@@ -128,6 +130,19 @@ public class ForwardedHeaderPolicy {
       }
     }
     return scheme + "://" + authority;
+  }
+
+  /**
+   * Resolve a mounted local redirect target against the trusted external origin when the immediate
+   * peer is a trusted proxy, so servlet containers do not expand relative locations using the
+   * backend HTTP connection's scheme, host and port. The target must already carry the servlet
+   * mount (see {@code ApplicationUrls.path}); it is returned unchanged for untrusted peers.
+   */
+  public String redirectLocation(HttpServletRequest request, String location) {
+    if (!trusted(request)) {
+      return location;
+    }
+    return serverBaseUrl(request) + location;
   }
 
   private static int explicitHostPort(HttpServletRequest request) {

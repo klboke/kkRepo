@@ -293,6 +293,20 @@ targets and local-only names, but it cannot inspect the IP address returned by D
 The proxy should deny loopback, private-network, link-local, and cloud-metadata destinations unless
 that access is intentionally required.
 
+### HTTP/2 for upstream downloads
+
+Repository reads default to HTTP/1.1. Set `kkrepo.proxy.remote-http-version=HTTP_2`
+or `KKREPO_PROXY_REMOTE_HTTP_VERSION=HTTP_2` on each replica and restart it to enable
+[ALPN negotiation](https://www.rfc-editor.org/rfc/rfc9113.html#section-3.2) for direct HTTPS
+GET and HEAD requests, including Docker registry reads. Upstreams that do not select HTTP/2
+continue over HTTP/1.1. This option was previously ignored.
+
+Each redirect goes through the outbound policy again. The connection uses the approved IP
+while TLS and the request authority use the original hostname. Certificate checks and
+[custom CA certificates](outbound-tls.md) still apply. Plain HTTP, HTTP and SOCKS proxy
+tunnels, NTLM and requests with a body keep using HTTP/1.1. The setting does not change
+the protocol between clients and kkRepo.
+
 ## Audit Logs
 
 Security-sensitive actions should be recorded in `security_audit_log`, including administrative changes such as user, role, privilege, realm, and token operations.

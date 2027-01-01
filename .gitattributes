@@ -17,3 +17,9 @@ browse-ui/src/main/resources/** text eol=lf
 
 # Conan client fixture headers are packaged test data, not C/C++ project sources.
 compat-test/src/test/resources/conan/fixture/include/*.h -linguist-detectable
+
+# Keep UI sources and shipped assets LF so bundles and digests match across checkouts.
+admin-ui/src/main/**/*.js text eol=lf
+admin-ui/src/main/**/*.css text eol=lf
+browse-ui/src/main/**/*.js text eol=lf
+browse-ui/src/main/**/*.css text eol=lf

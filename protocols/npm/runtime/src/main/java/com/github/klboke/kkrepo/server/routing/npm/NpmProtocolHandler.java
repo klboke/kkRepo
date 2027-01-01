@@ -5,7 +5,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
 import com.github.klboke.kkrepo.protocol.npm.NpmTokenPaths;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.npm.NpmExceptions;
 import com.github.klboke.kkrepo.server.npm.NpmGroupService;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
@@ -173,7 +173,7 @@ public final class NpmProtocolHandler implements LegacyRepositoryProtocolHandler
     Object normalized = request.getAttribute(RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH);
     if (normalized instanceof String path) return path;
     String uri = request.getRequestURI();
-    String base = request.getContextPath() + RepositoryUrlPrefix.path(request) + name;
+    String base = ApplicationUrls.repositoryPath(request, name);
     if (uri.equals(base)) {
       return "";
     }
