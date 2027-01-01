@@ -440,6 +440,59 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
   }
 
   @Test
+  void yumProxyRefreshesRepodataWithUnlimitedPackageAge() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    var host = setting("compat.yum.upstreamHost", "COMPAT_YUM_UPSTREAM_HOST");
+    assumeTrue(config.writeEnabled() && config.setupEnabled() && host.isPresent(),
+        "Enable writes/setup and set COMPAT_YUM_UPSTREAM_HOST to the test runner's host");
+    assumeLiveEndpoints(config);
+    var upstream = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress(0), 0);
+    var revision = new java.util.concurrent.atomic.AtomicInteger();
+    upstream.createContext("/", exchange -> {
+      try (exchange) {
+        if (!exchange.getRequestURI().getPath().endsWith("/repodata/repomd.xml")) {
+          exchange.sendResponseHeaders(404, -1);
+          return;
+        }
+        byte[] xml = ("""
+            <repomd xmlns="http://linux.duke.edu/metadata/repo"><revision>%d</revision></repomd>
+            """).formatted(revision.get()).getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/xml");
+        exchange.sendResponseHeaders(200, xml.length);
+        exchange.getResponseBody().write(xml);
+      }
+    });
+    upstream.start();
+    try {
+      String repository = "yum-ttl-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+      byte[] settings = """
+          {"name":"%s","online":true,"storage":{"blobStoreName":"default","strictContentTypeValidation":true},
+           "proxy":{"remoteUrl":"http://%s:%d/","contentMaxAge":-1,"metadataMaxAge":0},
+           "negativeCache":{"enabled":false,"timeToLive":1},"httpClient":{"blocked":false,"autoBlock":false}}
+          """.formatted(repository, host.get(), upstream.getAddress().getPort()).getBytes(StandardCharsets.UTF_8);
+      for (Endpoint endpoint : List.of(config.nexus, config.nexusPlus)) {
+        assert2xx("create " + endpoint.name(), post(endpoint.raw("/service/rest/v1/repositories/yum/proxy"),
+            settings, "application/json"));
+        try {
+          for (String path : List.of("repodata/repomd.xml", "el/9/x86_64/repodata/repomd.xml")) {
+            for (int version : List.of(1, 2)) {
+              revision.set(version);
+              Exchange result = get(endpoint.repository(repository, path));
+              assertEquals(200, result.status(), endpoint.name() + " " + path);
+              assertTrue(result.bodyText().contains("<revision>" + version + "</revision>"),
+                  endpoint.name() + " stale " + path);
+            }
+          }
+        } finally {
+          send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
+        }
+      }
+    } finally {
+      upstream.stop(0);
+    }
+  }
+
+  @Test
   void streamingYumProxyPreservesRpmBytesAndHeadersAgainstNexus() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeLiveEndpoints(config);

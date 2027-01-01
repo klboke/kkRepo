@@ -45,7 +45,7 @@ class BrowseRepositoryFormatIconsContractTest {
           "(?s)\\.format-logo-" + iconName(format) + "\\s*\\{([^}]+)\\}").matcher(stylesheet);
       assertTrue(iconRule.find(), format + " must have a shared icon rule");
       if ("ohpm".equals(format)) {
-        assertTrue(iconRule.group(1).contains("url(\"/browse/assets/formats/ohpm.png\")"));
+        assertTrue(iconRule.group(1).contains("url(\"./formats/ohpm.png\")"));
         assertTrue(iconRule.group(1).contains("center / contain no-repeat"));
         assertTrue(iconRule.group(1).contains("-webkit-mask-image: none"));
         assertTrue(iconRule.group(1).contains("mask-image: none"));

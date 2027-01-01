@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.raw;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import java.util.function.Function;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -16,6 +17,12 @@ public class RawGroupService {
   }
 
   public RepositoryResponse get(RepositoryRuntime group, String rawPath, boolean headOnly) {
+    return getFromMembers(group, rawPath, member -> dispatch(member, rawPath, headOnly));
+  }
+
+  /** Keep the format's read policy while probing members in group order. */
+  public RepositoryResponse getFromMembers(
+      RepositoryRuntime group, String rawPath, Function<RepositoryRuntime, RepositoryResponse> readMember) {
     if (!group.isGroup()) {
       throw new IllegalStateException("RawGroupService.get called on non-group " + group.name());
     }
@@ -24,7 +31,7 @@ public class RawGroupService {
     }
     for (RepositoryRuntime member : group.members()) {
       try {
-        return dispatch(member, rawPath, headOnly);
+        return readMember.apply(member);
       } catch (RepositoryExceptions.NotFoundException ignored) {
         // try next member
       } catch (RepositoryExceptions.BadUpstreamException e) {

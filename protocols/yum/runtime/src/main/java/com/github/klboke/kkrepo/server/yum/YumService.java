@@ -21,6 +21,7 @@ import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
 import com.github.klboke.kkrepo.server.raw.RawGroupService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
@@ -169,8 +170,13 @@ public class YumService {
     // .rpm bodies remain on RawAssetReader, which enforces ArtifactDownloadPolicy before blob IO.
     return switch (runtime.type()) {
       case HOSTED -> hosted.get(runtime, rawPath, headOnly);
-      case PROXY -> proxy.get(runtime, rawPath, headOnly);
-      case GROUP -> group.get(runtime, rawPath, headOnly);
+      // Compressed indexes can be large. Apply the metadata age but keep the content timeout.
+      case PROXY -> YumMetadataDepth.metadataRoot(rawPath) != null
+          ? proxy.getPinnedAssetFromUrl(runtime, rawPath,
+              RemoteUrlBuilder.repositoryPathString(runtime.proxyRemoteUrl(), rawPath), headOnly)
+          : proxy.get(runtime, rawPath, headOnly);
+      case GROUP -> group.getFromMembers(runtime, rawPath,
+          member -> dispatchRawGet(member, rawPath, headOnly));
     };
   }
 

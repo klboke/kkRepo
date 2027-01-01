@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.management;
 
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -496,13 +496,8 @@ public class NexusAssetManagementService {
 
   private String downloadUrl(
       String repositoryName, String path, HttpServletRequest request) {
-    String contextPath = request.getContextPath() == null ? "" : request.getContextPath();
-    return forwardedHeaderPolicy.serverBaseUrl(request)
-        + contextPath
-        + RepositoryUrlPrefix.path(request)
-        + UriUtils.encodePathSegment(repositoryName, StandardCharsets.UTF_8)
-        + "/"
-        + encodePath(path);
+    return ApplicationUrls.repositoryUrl(request, forwardedHeaderPolicy,
+        UriUtils.encodePathSegment(repositoryName, StandardCharsets.UTF_8)) + "/" + encodePath(path);
   }
 
   private static String encodePath(String path) {

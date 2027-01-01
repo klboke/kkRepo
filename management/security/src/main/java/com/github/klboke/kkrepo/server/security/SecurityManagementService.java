@@ -1184,6 +1184,12 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
     return decide(subject, repositoryPermissionString(permission), permission);
   }
 
+  @Override
+  public boolean mayRequestScope(PermissionSubject subject, RepositoryPermission permission) {
+    return subject != null && permission != null
+        && repositoryAccessMode(authorizationSnapshot(subject), permission) != RepositoryAccessMode.DENIED;
+  }
+
   /**
    * Classifies repository browse grants without evaluating a content selector against a fake or
    * empty path. Callers use this to push full-repository grants into SQL while reserving

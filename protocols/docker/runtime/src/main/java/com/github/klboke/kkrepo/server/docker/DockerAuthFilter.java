@@ -7,6 +7,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.docker.DockerConstants;
 import com.github.klboke.kkrepo.protocol.docker.DockerPath;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
@@ -118,7 +119,8 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     if (!scannerToken && permission != null && !accessDecisionService.decide(
         subject.get().permissionSubject(),
         new RepositoryPermission(
-            target.repository(), RepositoryFormat.DOCKER, target.path().imageName(), permission)).allowed()) {
+            target.repository(), RepositoryFormat.DOCKER, permissionPath(target.path(), permission), permission))
+        .allowed()) {
       unauthorized(response, challenge(request, target, action));
       return;
     }
@@ -188,6 +190,21 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     return "pull";
   }
 
+  // Selectors see the repository-relative Registry V2 path on both connector and shared routes.
+  // Use the same parsed image, reference and digest as dispatch, never the raw routing prefix.
+  private static String permissionPath(DockerPath path, PermissionAction permission) {
+    if (permission != PermissionAction.READ) {
+      return path.imageName();
+    }
+    return switch (path.kind()) {
+      case MANIFEST -> "/v2/" + path.imageName() + "/manifests/" + path.reference();
+      case BLOB -> "/v2/" + path.imageName() + "/blobs/" + path.digest().value();
+      case TAGS -> "/v2/" + path.imageName() + "/tags/list";
+      case REFERRERS -> "/v2/" + path.imageName() + "/referrers/" + path.digest().value();
+      default -> path.imageName();
+    };
+  }
+
   private static PermissionAction permissionFor(String action) {
     return switch (action) {
       case "pull" -> PermissionAction.READ;
@@ -219,7 +236,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
   }
 
   private String tokenRealm(HttpServletRequest request) {
-    return forwardedHeaderPolicy.serverBaseUrl(request) + "/service/rest/v1/docker/token";
+    return ApplicationUrls.absolute(request, forwardedHeaderPolicy, "/service/rest/v1/docker/token");
   }
 
   private String service(HttpServletRequest request) {

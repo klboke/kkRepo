@@ -83,6 +83,21 @@ class ProgressiveProxyServiceTest {
 
   @AfterEach void cleanUp() { service.stop(); RequestContextHolder.resetRequestAttributes(); }
 
+  @Test void rejectsCorruptPackagesBeforeCompletingTheStreamOrPublishing() throws Exception {
+    AtomicBoolean published = new AtomicBoolean();
+    var digest = new PackageIntegrity.Digest("SHA-512", java.util.Set.of("00".repeat(64)));
+    var response = ProgressiveProxyService.fetchPackage(service, fetcher, request, "pkg.bin", runtime,
+        true, digest, null, result -> { published.set(true); return null; });
+    var error = assertThrows(IOException.class, () -> response.body().readAllBytes());
+    assertTrue(error.getMessage().contains("SHA-512"));
+    assertNoStagedFiles();
+
+    var zip = fetch(null, PackageIntegrity::checkZip, result -> { published.set(true); return null; });
+    assertThrows(IOException.class, () -> zip.body().readAllBytes());
+    assertFalse(published.get());
+    assertNoStagedFiles();
+  }
+
   @Test void pypiRetainsBufferedRetriesWhenStreamingIsDisabled() throws Exception {
     when(runtime.streamingEnabled()).thenReturn(false);
     var response = ProgressiveProxyService.fetchArtifact(service, fetcher, request, "pkg.bin", runtime,

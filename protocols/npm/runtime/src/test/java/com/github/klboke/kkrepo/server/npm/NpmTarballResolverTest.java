@@ -3,13 +3,47 @@ package com.github.klboke.kkrepo.server.npm;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.klboke.kkrepo.protocol.npm.NpmPackageId;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class NpmTarballResolverTest {
   private static final NpmPackageId PACKAGE = NpmPackageId.parse("@scope/demo");
   private static final String BASE = "https://registry.example/npm";
+
+  @Test
+  void usesStrongestIntegrityFromOnlyTheMatchedDeclarationIncludingAliases() {
+    String digest = Base64.getEncoder().encodeToString(new byte[64]);
+    byte[] alternative = new byte[64];
+    alternative[0] = 1;
+    String sri = "sha1-AA== sha512-" + digest + "?opt sha512-"
+        + Base64.getEncoder().encodeToString(alternative) + " sha256-AA==";
+    var root = Map.<String, Object>of("versions", Map.of(
+        "1", Map.of("dist", Map.of("tarball", BASE + "/demo/-/signed/demo.tgz", "integrity", sri)),
+        "2", Map.of("dist", Map.of("tarball", BASE + "/demo/-/other.tgz", "integrity", "sha512-%"))));
+    var expected = new PackageIntegrity.Digest("SHA-512", Set.of("00".repeat(64),
+        HexFormat.of().formatHex(alternative)));
+    assertEquals(expected, resolve("demo.tgz", "ignored", root).digest());
+    assertEquals(expected, resolve("signed/demo.tgz", "ignored", root).digest());
+    assertNull(resolve("fallback.tgz", "fallback.tgz", root).digest());
+    assertThrows(NpmExceptions.BadUpstreamException.class, () -> resolve("other.tgz", "ignored", root));
+  }
+
+  @Test
+  void usesLegacyShasumWhenIntegrityIsUnavailableAndRejectsConflictingDeclarations() {
+    String url = BASE + "/demo.tgz";
+    var legacy = Map.of("dist", Map.of("tarball", url, "shasum", "AB".repeat(20)));
+    var root = Map.<String, Object>of("versions", Map.of("1", legacy, "2", version(url)));
+    assertEquals(new PackageIntegrity.Digest("SHA-1", Set.of("ab".repeat(20))),
+        resolve("demo.tgz", "ignored", root).digest());
+    var other = Map.of("dist", Map.of("tarball", url, "shasum", "cd".repeat(20)));
+    assertThrows(NpmExceptions.BadUpstreamException.class, () -> resolve("demo.tgz", "ignored",
+        Map.of("versions", Map.of("1", legacy, "2", other))));
+  }
 
   @Test
   void exactMetadataUrlPreservesEncodingQueryAndIndependentCacheIdentity() {

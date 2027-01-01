@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.gitlfs;
 
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 
 import com.github.klboke.kkrepo.auth.PermissionAction;
@@ -63,8 +63,7 @@ public class GitLfsHostedService {
   public Map<String, Object> batch(RepositoryRuntime repository, GitLfsProtocol.Batch batch,
       HttpServletRequest request) {
     var subject = GitLfsAccess.subject(request);
-    String base = forwarded.serverBaseUrl(request) + request.getContextPath()
-        + RepositoryUrlPrefix.path(request) + repository.name() + "/";
+    String base = ApplicationUrls.repositoryUrl(request, forwarded, repository.name()) + "/";
     List<String> oids = batch.objects().stream().filter(GitLfsProtocol.ObjectRequest::valid)
         .map(GitLfsProtocol.ObjectRequest::oid).distinct().toList();
     Set<String> allowed = access.allowedObjects(subject, repository.name(), oids,

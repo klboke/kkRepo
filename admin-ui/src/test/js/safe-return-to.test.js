@@ -1,23 +1,9 @@
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { resolve } = require("node:path");
 const test = require("node:test");
-const vm = require("node:vm");
-
-const source = readFileSync(resolve(__dirname,
-  "../../main/resources/META-INF/resources/login/assets/safe-return-to.js"), "utf8");
-
-function load() {
-  const context = vm.createContext({
-    URL,
-    window: { location: { origin: "https://kkrepo.example.com" } },
-  });
-  vm.runInContext(source, context);
-  return context.window.kkrepoSafeReturnTo;
-}
+const fixtureUrls = require("../../../../scripts/ui/fixture-urls.cjs");
 
 test("preserves ordinary local return paths", () => {
-  const safeReturnTo = load();
+  const { safeReturnTo } = fixtureUrls();
   for (const target of [
     "/browse/#browse/welcome",
     "/admin/?tab=repositories#repository-list",
@@ -29,7 +15,7 @@ test("preserves ordinary local return paths", () => {
 });
 
 test("rejects external, protocol-relative, backslash, and control-character targets", () => {
-  const safeReturnTo = load();
+  const { safeReturnTo } = fixtureUrls();
   for (const target of [
     "",
     "https://evil.example/login",

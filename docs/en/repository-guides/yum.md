@@ -15,6 +15,11 @@ ordered `baseurl`.
 Configure a remote repository root that exposes `repodata/repomd.xml`; do not point the proxy at an
 individual RPM or metadata file.
 
+A proxy applies `metadataMaxAgeMinutes` to files under `repodata/` at any depth, including
+`repomd.xml`, signatures and compressed indexes. RPMs use `contentMaxAgeMinutes`. Group reads
+honor the serving proxy member's settings. With metadata age `60` and content age `-1`, the next
+request after 60 minutes revalidates the index. Cached RPMs do not expire with time.
+
 ## Configure Yum Or DNF
 
 Create `/etc/yum.repos.d/kkrepo.repo`:

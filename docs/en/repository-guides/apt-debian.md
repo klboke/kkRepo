@@ -185,6 +185,12 @@ administration UI for interactive work.
 
 ## Proxy Modes
 
+Proxies use `metadataMaxAgeMinutes` for Release files and indexes and `contentMaxAgeMinutes` for
+`.deb` packages. With content age `-1`, index expiration does not trigger a new upstream request
+for a cached package. Explicit cache invalidation and package verification still apply.
+APT creates the Browse entry after verifying the package against its index. Downloading a package
+directly before its index is available does not create a separate entry at the raw URL path.
+
 | Mode | Trust and bytes | Local catalog |
 | --- | --- | --- |
 | `PASSTHROUGH` | Caches and returns the upstream signed Release, indexes, by-hash paths, and package bytes unchanged. Clients trust the upstream key. | A checksum-matched Release/Packages projection is best effort for Browse/Search. Projection failure never rewrites or blocks an otherwise valid passthrough response. |

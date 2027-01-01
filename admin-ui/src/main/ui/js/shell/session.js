@@ -1,3 +1,4 @@
+import { urls } from "#ui-shared/urls.js";
 import { AUTH_SNAPSHOT_KEY, clearSessionSnapshot, readSessionSnapshot, saveSessionSnapshot } from "#ui-shared/session-snapshot.js";
 import { showToast } from "../controls/toast.js";
 import { accountSourceLabel, displaySource } from "../security/access.js";
@@ -13,21 +14,12 @@ const sessionState = {
   initialDataLoaded: false,
 };
 
-const BROWSE_WELCOME = "/browse/#browse/welcome";
-
 function currentReturnTo() {
   return window.location.pathname + window.location.search + window.location.hash;
 }
 
-function safeLocalReturnTo(value) {
-  return window.kkrepoSafeReturnTo(value, "");
-}
-
 function authRequiredWelcome(returnTo = currentReturnTo()) {
-  const params = new URLSearchParams({ login: "1" });
-  const target = safeLocalReturnTo(returnTo);
-  if (target) params.set("returnTo", target);
-  return `/browse/?${params.toString()}#browse/welcome`;
+  return urls.login(returnTo);
 }
 
 function updateSessionControls(session) {

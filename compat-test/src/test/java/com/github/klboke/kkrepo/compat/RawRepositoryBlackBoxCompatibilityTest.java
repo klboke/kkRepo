@@ -27,6 +27,50 @@ class RawRepositoryBlackBoxCompatibilityTest {
       .build();
 
   @Test
+  void mountedRepositoriesExposeUsableUrlsInTheApiAndHtmlListing() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.setupEnabled() && config.configured()
+        && List.of(config.nexus(), config.nexusPlus()).stream()
+            .allMatch(server -> !URI.create(server.baseUrl().orElseThrow()).getPath().isBlank()),
+        "Set both compatibility base URLs to installations with a context path");
+    String name = "mounted-" + UUID.randomUUID();
+    byte[] body = "mounted asset".getBytes(StandardCharsets.UTF_8);
+    for (Endpoint server : List.of(config.nexus(), config.nexusPlus())) {
+      boolean nexus = server == config.nexus();
+      String api = nexus ? "/service/rest/v1/repositories" : "/internal/repositories";
+      String definition = nexus
+          ? """
+            {"name":"%s","online":true,"storage":{"blobStoreName":"default","strictContentTypeValidation":false,
+             "writePolicy":"ALLOW"},"raw":{"contentDisposition":"ATTACHMENT"}}
+            """
+          : """
+            {"name":"%s","online":true,"recipe":"raw-hosted","blobStoreName":"default","hosted":{"writePolicy":"ALLOW"}}
+            """;
+      configure(server, "POST", api + (nexus ? "/raw/hosted" : ""), definition.formatted(name));
+      Endpoint hosted = server.withRepository(name);
+      String path = "dir/example.txt";
+      try {
+        assert2xx("write", put(hosted, path, body, "text/plain"));
+        Exchange read = get(hosted, path);
+        assertEquals(200, read.status(), server.name());
+        assertArrayEquals(body, read.body());
+        URI expected = hosted.request(path).build().uri();
+        var listing = send(server.raw("/service/rest/repository/browse/" + name + "/dir/").GET());
+        assertEquals(200, listing.status());
+        String html = listing.bodyAsString();
+        assertTrue(html.contains("href=\"" + expected.getPath() + "\"")
+            || html.contains("href=\"" + expected + "\""), server.name() + " HTML download URL");
+        var assets = send(server.raw("/service/rest/v1/assets?repository=" + name).GET());
+        assertEquals(200, assets.status());
+        assertTrue(assets.bodyAsString().contains(expected.toString()), server.name() + " asset download URL");
+      } finally {
+        delete(hosted, path);
+        assert2xx("remove repository", send(server.raw(api + "/" + name).DELETE()));
+      }
+    }
+  }
+
+  @Test
   void offlineRejectsDirectRequestsAndChecksGroupMemberPolicy() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.configured() && config.setupEnabled(), "Requires disposable repository setup");
@@ -148,9 +192,14 @@ class RawRepositoryBlackBoxCompatibilityTest {
       assert2xx("reference proxy GET", referenceProxy);
       assert2xx("kkrepo proxy GET", candidateProxy);
       assertArrayEquals(referenceProxy.body(), candidateProxy.body(), "proxy GET body");
-      assertSameStatus("proxy HEAD",
-          head(config.nexusProxy(), config.proxyProbePath()),
-          head(config.nexusPlusProxy(), config.proxyProbePath()));
+      Exchange referenceHead = head(config.nexusProxy(), config.proxyProbePath());
+      Exchange candidateHead = head(config.nexusPlusProxy(), config.proxyProbePath());
+      assertSameStatus("proxy HEAD", referenceHead, candidateHead);
+      assertEquals(0, candidateHead.body().length, "proxy HEAD body");
+      referenceHead.contentLength().ifPresent(length -> {
+        assertEquals(length, candidateHead.contentLength().orElseThrow(), "proxy HEAD Content-Length");
+        assertEquals(Long.parseLong(length), candidateProxy.body().length, "proxy GET bytes");
+      });
 
       Exchange referenceDelete = delete(config.nexusHosted(), fixture.path());
       Exchange candidateDelete = delete(config.nexusPlusHosted(), fixture.path());

@@ -13,7 +13,6 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -289,13 +288,12 @@ class MavenProxyServiceTest {
     ProxiedHttpClientFactory transport = mock(ProxiedHttpClientFactory.class);
     List<URI> targets = new ArrayList<>();
     List<String> authorizations = new ArrayList<>();
-    when(transport.execute(
+    when(transport.executeRepositoryRead(
         anyString(),
         any(OutboundProxyConfig.class),
         eq("GET"),
         any(OutboundRequestPolicy.ResolvedHttpTarget.class),
         anyMap(),
-        nullable(byte[].class),
         anyLong())).thenAnswer(invocation -> {
           OutboundRequestPolicy.ResolvedHttpTarget target = invocation.getArgument(3);
           Map<String, String> headers = invocation.getArgument(4);
@@ -310,7 +308,6 @@ class MavenProxyServiceTest {
         new OutboundRequestPolicy(false, ""),
         null,
         transport,
-        "HTTP_1_1",
         30,
         60,
         300,

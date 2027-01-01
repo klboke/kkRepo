@@ -635,6 +635,19 @@ mvn -pl compat-test -am \
 Override the RPM fixture with `COMPAT_YUM_FIXTURE_URL` or `-Dcompat.yum.fixtureUrl=...` when the
 default EPEL fixture is unavailable.
 
+To compare Yum and APT cache ages, use disposable endpoints with a `default` blob store.
+Both servers need access to the test runner's HTTP fixtures. Set the host variables to a name
+reachable from each server. With content age `-1` and metadata age `0`, the tests check for
+updated root and nested Yum indexes and no additional requests for cached Debian packages.
+The APT test also reverses the ages and checks full upstream responses for expired packages.
+
+```bash
+COMPAT_WRITE_ENABLED=true COMPAT_YUM_UPSTREAM_HOST=host.docker.internal \
+APT_COMPAT_ENABLED=true APT_COMPAT_UPSTREAM_HOST=host.docker.internal \
+mvn -pl compat-test -am -Dsurefire.failIfNoSpecifiedTests=false \
+  '-Dtest=NugetRubygemsYumRepositoryBlackBoxCompatibilityTest#yumProxyRefreshesRepodataWithUnlimitedPackageAge,AptRepositoryBlackBoxCompatibilityTest#proxySha256OnlyIndexAndEncodedPackagePathsMatchNexusWhenConfigured' test
+```
+
 To check repeat Yum imports, use disposable endpoints with admin credentials, a `default`
 blob store, and scripting enabled on the Nexus reference. Set `YUM_MIGRATION_SOURCE_URL`
 if kkRepo reaches Nexus at a different URL from `NEXUS_COMPAT_BASE_URL`. The test creates
@@ -1010,6 +1023,26 @@ the Nexus 3.94 `go-hosted` repository, requires a `FULL` datastore-backed migrat
 its assets, checks the module ZIP digest, and runs `go mod download` against both kkrepo replicas.
 The migration workflow enables this fixture only for its Nexus 3.94 H2/PostgreSQL lanes because Go
 hosted repositories were introduced in Nexus 3.93.
+
+### Docker content selector pulls
+
+Use isolated Nexus and kkRepo hosted connectors with anonymous access disabled. Push a single-platform
+image as both `app:latest` and `team/app:latest` to each. Enable the Nexus Docker Bearer Token Realm.
+Create the same local reader on both instances with only the [root image selector](../docs/en/repository-guides/docker-oci.md#allow-pulls-of-root-images-only)
+and `read` on the hosted repository. Set `KKREPO_DEFAULT_AUTHENTICATED_ROLE_ID` to an empty value
+to avoid additional repository-wide permissions. Supply the reader password through
+`COMPAT_DOCKER_SELECTOR_PASSWORD` and run the following against the connector URLs.
+
+```sh
+COMPAT_DOCKER_ENABLED=true COMPAT_DOCKER_SELECTOR_IMAGE=app COMPAT_DOCKER_SELECTOR_USERNAME=reader \
+DOCKER_NEXUS_COMPAT_BASE_URL=http://localhost:18082 DOCKER_NEXUS_PLUS_COMPAT_BASE_URL=http://localhost:18180 \
+mvn -pl compat-test -am -Dtest=DockerRegistryBlackBoxCompatibilityTest#selectorReadAllowsRootImagePullOnly \
+  -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+Set `COMPAT_DOCKER_SELECTOR_TAG` to use a different tag. The test requests a separate bearer token
+for each image, verifies the root manifest and config digests, and expects a 401 on the namespaced
+manifest. It does not modify either registry.
 
 ### Docker catalog read authorization
 

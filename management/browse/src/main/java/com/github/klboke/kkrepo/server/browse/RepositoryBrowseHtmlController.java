@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.server.browse;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
@@ -55,7 +56,7 @@ public class RepositoryBrowseHtmlController {
       return path;
     }
     String uri = request.getRequestURI();
-    String base = request.getContextPath() + "/service/rest/repository/browse/" + repository;
+    String base = ApplicationUrls.path(request, "/service/rest/repository/browse/" + repository);
     if (uri.equals(base)) {
       return "";
     }

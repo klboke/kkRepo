@@ -21,6 +21,7 @@ import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCleanupBindings;
 import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService;
 import com.github.klboke.kkrepo.core.RepositoryAttributes;
 import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
@@ -82,6 +83,7 @@ import com.github.klboke.kkrepo.server.security.SecurityAuthorizationCache;
 import com.github.klboke.kkrepo.server.security.SecurityCatalogCache;
 import com.github.klboke.kkrepo.protocol.alpine.AlpinePathParser;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineSignature;
+import jakarta.servlet.ServletContext;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -172,7 +174,7 @@ public class RepositoryService implements RepositoryQueries {
   void setIndexRebuildDao(RepositoryIndexRebuildDao indexRebuildDao) {
     this.indexRebuildDao = indexRebuildDao;
   }
-  private final String urlPrefix;
+  private final ServletContext application;
   private final int serverPort;
   private final int managementPort;
 
@@ -195,7 +197,7 @@ public class RepositoryService implements RepositoryQueries {
       TerraformRegistryDao terraformRegistry,
       ProxiedHttpClientFactory proxiedHttpClientFactory,
       SwiftRegistryDao swiftRegistry,
-      @Value("${kkrepo.compatibility.repository-url-prefix:/repository}") String urlPrefix,
+      ServletContext application,
       @Value("${server.port:8080}") int serverPort,
       @Value("${management.server.port:${server.port:8080}}") int managementPort) {
     this.repositoryDao = repositoryDao;
@@ -215,7 +217,7 @@ public class RepositoryService implements RepositoryQueries {
     this.terraformRegistry = terraformRegistry;
     this.proxiedHttpClientFactory = proxiedHttpClientFactory;
     this.swiftRegistry = swiftRegistry;
-    this.urlPrefix = urlPrefix;
+    this.application = application;
     this.serverPort = serverPort;
     this.managementPort = managementPort;
   }
@@ -284,11 +286,10 @@ public class RepositoryService implements RepositoryQueries {
       RepositoryDao repositoryDao,
       BlobStoreDao blobStoreDao,
       SecurityDao securityDao,
-      RepositoryRuntimeRegistry runtimeRegistry,
-      String urlPrefix) {
+      RepositoryRuntimeRegistry runtimeRegistry) {
     this(repositoryDao, blobStoreDao, securityDao, runtimeRegistry, null, null,
         null, OutboundRequestPolicy.allowPrivateForTests(), null, null, null, null, null, null,
-        null, null, null, urlPrefix, 8080, 8080);
+        null, null, null, null, 8080, 8080);
   }
 
   public RepositoryService(
@@ -296,11 +297,10 @@ public class RepositoryService implements RepositoryQueries {
       BlobStoreDao blobStoreDao,
       SecurityDao securityDao,
       RepositoryRuntimeRegistry runtimeRegistry,
-      NexusLikeCacheController cacheController,
-      String urlPrefix) {
+      NexusLikeCacheController cacheController) {
     this(repositoryDao, blobStoreDao, securityDao, runtimeRegistry, null, null,
         null, OutboundRequestPolicy.allowPrivateForTests(), null, null, null, cacheController, null, null,
-        null, null, null, urlPrefix, 8080, 8080);
+        null, null, null, null, 8080, 8080);
   }
 
   RepositoryService(
@@ -308,11 +308,10 @@ public class RepositoryService implements RepositoryQueries {
       BlobStoreDao blobStoreDao,
       SecurityDao securityDao,
       RepositoryRuntimeRegistry runtimeRegistry,
-      ProxiedHttpClientFactory proxiedHttpClientFactory,
-      String urlPrefix) {
+      ProxiedHttpClientFactory proxiedHttpClientFactory) {
     this(repositoryDao, blobStoreDao, securityDao, runtimeRegistry, null, null,
         null, OutboundRequestPolicy.allowPrivateForTests(), null, null, null, null, null, null,
-        null, proxiedHttpClientFactory, null, urlPrefix, 8080, 8080);
+        null, proxiedHttpClientFactory, null, null, 8080, 8080);
   }
 
   RepositoryService(
@@ -320,12 +319,11 @@ public class RepositoryService implements RepositoryQueries {
       BlobStoreDao blobStoreDao,
       SecurityDao securityDao,
       RepositoryRuntimeRegistry runtimeRegistry,
-      String urlPrefix,
       int serverPort,
       int managementPort) {
     this(repositoryDao, blobStoreDao, securityDao, runtimeRegistry, null, null,
         null, OutboundRequestPolicy.allowPrivateForTests(), null, null, null, null, null, null, null, null, null,
-        urlPrefix, serverPort, managementPort);
+        null, serverPort, managementPort);
   }
 
   @Transactional(readOnly = true)
@@ -1544,9 +1542,7 @@ public class RepositoryService implements RepositoryQueries {
     String blobStoreName = record.blobStoreId() == null
         ? null
         : blobStoreNames.get(record.blobStoreId());
-    String url = urlPrefix.endsWith("/")
-        ? urlPrefix + record.name() + "/"
-        : urlPrefix + "/" + record.name() + "/";
+    String url = ApplicationUrls.repositoryPath(record.name(), application) + "/";
 
     HostedSettings hosted = null;
     ProxySettings proxy = null;

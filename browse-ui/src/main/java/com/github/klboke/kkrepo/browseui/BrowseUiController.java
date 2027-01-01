@@ -13,7 +13,7 @@ public class BrowseUiController {
   private static final Resource BROWSE_INDEX =
       new ClassPathResource("META-INF/resources/browse/index.html");
 
-  @GetMapping({"/browse", "/browse/", "/browse/index.html"})
+  @GetMapping({"/browse/", "/browse/index.html"})
   public ResponseEntity<Resource> browse() {
     return ResponseEntity.ok()
         .contentType(MediaType.TEXT_HTML)

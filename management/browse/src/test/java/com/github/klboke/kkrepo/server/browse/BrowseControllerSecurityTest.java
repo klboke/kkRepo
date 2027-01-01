@@ -38,7 +38,12 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.server.ResponseStatusException;
 
 class BrowseControllerSecurityTest {
@@ -222,8 +227,9 @@ class BrowseControllerSecurityTest {
     assertEquals(List.of("nexus:repository-view:pypi:pypi-group:browse"), security.permissions);
   }
 
-  @Test
-  void cargoRootBrowseIncludesDynamicConfigEntry() {
+  @ParameterizedTest
+  @ValueSource(strings = {"", "/tools/kkrepo"})
+  void cargoRootBrowseIncludesDynamicConfigEntry(String mount) {
     RepositoryRecord repository = repo(1L, "cargo-hosted", RepositoryFormat.CARGO, RepositoryType.HOSTED);
     StubRepositoryDao repositories = new StubRepositoryDao(Map.of(repository.name(), repository));
     StubBrowseNodeDao browseNodes = new StubBrowseNodeDao();
@@ -231,10 +237,15 @@ class BrowseControllerSecurityTest {
     RecordingSecurityService security = new RecordingSecurityService(permission -> AccessDecision.allow());
     BrowseController controller = controller(repositories, browseNodes, subject("alice"), null, security);
 
-    BrowseController.BrowseListing listing = controller.list(
-        "cargo-hosted",
-        "",
-        request("GET", "/internal/browse/cargo-hosted"));
+    var request = new MockHttpServletRequest("GET", mount + "/internal/browse/cargo-hosted");
+    request.setContextPath(mount);
+    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    BrowseController.BrowseListing listing;
+    try {
+      listing = controller.list("cargo-hosted", "", request);
+    } finally {
+      RequestContextHolder.resetRequestAttributes();
+    }
 
     assertEquals("", listing.path());
     assertEquals(List.of("kk", "config.json"), listing.entries().stream().map(BrowseController.BrowseEntry::name).toList());
@@ -243,7 +254,7 @@ class BrowseControllerSecurityTest {
         .findFirst()
         .orElseThrow();
     assertTrue(config.leaf());
-    assertEquals("/repository/cargo-hosted/config.json", config.downloadUrl());
+    assertEquals(mount + "/repository/cargo-hosted/config.json", config.downloadUrl());
     assertEquals("application/json", config.contentType());
     assertEquals(List.of(key(repository.id(), "")), browseNodes.calls);
   }

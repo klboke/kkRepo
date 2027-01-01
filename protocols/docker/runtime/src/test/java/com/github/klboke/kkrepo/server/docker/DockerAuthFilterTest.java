@@ -106,7 +106,7 @@ class DockerAuthFilterTest {
   })
   void trustedForwardedHeadersDefinePublicBearerChallenge(String trustedProxies, String remote) throws Exception {
     when(authService.challenge(
-        "https://registry.example.com/service/rest/v1/docker/token",
+        "https://registry.example.com/kkrepo/service/rest/v1/docker/token",
         "registry.example.com"))
         .thenCallRealMethod();
     RepositorySessionAuthentication authenticationService = mock(RepositorySessionAuthentication.class);
@@ -116,7 +116,8 @@ class DockerAuthFilterTest {
         authenticationService,
         accessDecisionService,
         new ForwardedHeaderPolicy(trustedProxies));
-    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v2/");
+    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/kkrepo/v2/");
+    request.setContextPath("/kkrepo");
     request.setScheme("http");
     request.setServerName("kkrepo.internal");
     request.setServerPort(8080);
@@ -130,7 +131,7 @@ class DockerAuthFilterTest {
 
     assertEquals(401, response.getStatus());
     assertEquals(
-        "Bearer realm=\"https://registry.example.com/service/rest/v1/docker/token\","
+        "Bearer realm=\"https://registry.example.com/kkrepo/service/rest/v1/docker/token\","
             + "service=\"registry.example.com\"",
         response.getHeader(HttpHeaders.WWW_AUTHENTICATE));
   }
@@ -350,6 +351,40 @@ class DockerAuthFilterTest {
 
     assertEquals(subject, request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE));
     assertEquals(200, response.getStatus());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "true, HEAD, app/manifests/latest",
+      "false, GET, app/manifests/digest",
+      "true, GET, app/blobs/digest",
+      "false, HEAD, team/app/blobs/digest",
+      "true, GET, team/app/tags/list",
+      "false, GET, team/app/referrers/digest"
+  })
+  void pullChecksRepositoryRelativeV2Path(boolean connector, String method, String resource) throws Exception {
+    String suffix = resource.replace("digest", "sha256:" + "a".repeat(64));
+    String image = suffix.startsWith("team/") ? "team/app" : "app";
+    RepositoryRuntime runtime = dockerProxy("registry");
+    when(registry.resolve("registry")).thenReturn(Optional.of(runtime));
+    when(authService.authenticateBearer(any(), eq("reader"), eq(runtime.id()), eq("registry"),
+        eq(image), eq("pull"), any())).thenReturn(userBearer(subject));
+    var expected = new RepositoryPermission("registry", RepositoryFormat.DOCKER, "/v2/" + suffix,
+        PermissionAction.READ);
+    when(accessDecisionService.decide(eq(permissionSubject), any())).thenAnswer(call ->
+        expected.equals(call.getArgument(1)) ? AccessDecision.allow() : AccessDecision.deny("wrong path"));
+    var filter = new DockerAuthFilter(registry, authService, mock(RepositorySessionAuthentication.class),
+        accessDecisionService, forwardedHeaderPolicy);
+    String route = connector ? "/v2/" : "/v2/registry/";
+    var request = new MockHttpServletRequest(method, route + suffix.replace(":", "%3A"));
+    if (connector) {
+      request.setAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, "registry");
+    }
+    request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer reader");
+    var response = new MockHttpServletResponse();
+    filter.doFilter(request, response, new MockFilterChain());
+    assertEquals(200, response.getStatus());
+    assertEquals(expected, capturedPermission());
   }
 
   @Test

@@ -15,6 +15,7 @@ import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -164,9 +165,9 @@ public class PypiProxyService {
 
     String projectName = PypiPaths.packageNameFromPath(path);
     String filename = PypiPaths.fileName(path);
-    String url;
+    Download download;
     try {
-      url = resolvePackageUrl(runtime, projectName, filename);
+      download = resolvePackageUrl(runtime, projectName, filename);
     } catch (Blocked blocked) {
       return reader.serveSnapshot(cached.orElseThrow(() -> new PypiExceptions.PypiNotFoundException(path)),
           headOnly, path);
@@ -177,7 +178,7 @@ public class PypiProxyService {
     } catch (PypiExceptions.BadUpstreamException e) {
       return handleUpstreamFailure(runtime, path, cached, headOnly, e.getMessage(), now);
     }
-    return fetchAndCachePackage(runtime, path, url, cached, headOnly, now);
+    return fetchAndCachePackage(runtime, path, download, cached, headOnly, now);
   }
 
   private Optional<CachedAssetMetadata> lookupCached(RepositoryRuntime runtime, String path) {
@@ -446,8 +447,9 @@ public class PypiProxyService {
   }
 
   private RepositoryResponse fetchAndCachePackage(
-      RepositoryRuntime runtime, String path, String url, Optional<CachedAssetMetadata> cached,
+      RepositoryRuntime runtime, String path, Download download, Optional<CachedAssetMetadata> cached,
       boolean headOnly, Instant now) {
+    String url = download.url();
     String etag = null;
     Instant lastModified = null;
     if (cached.isPresent() && cached.get().blob() != null) {
@@ -461,9 +463,9 @@ public class PypiProxyService {
         .withRepositoryForContent(runtime);
     String negativeToken = negativeCache.captureToken(runtime);
     try {
-      return ProgressiveProxyService.fetchArtifact(
+      return ProgressiveProxyService.fetchPackage(
           streaming, fetcher, req, path, runtime,
-          !headOnly && cached.isEmpty() && !path.endsWith(".asc"), null, null, result -> {
+          !headOnly && cached.isEmpty() && !path.endsWith(".asc"), download.digest(), null, result -> {
         int status = result.status();
         if (status == 304 && cached.isPresent()) {
           NexusCacheType cacheType = cacheType(path);
@@ -501,7 +503,7 @@ public class PypiProxyService {
               remoteAttrs(result),
               "proxy",
               ProxyRequestAudit.currentClientIp(),
-              !headOnly);
+              !headOnly, download.digest());
           proxyStateDao.recordSuccess(runtime.id(), now);
           return responseFromStored(stored, headOnly);
         }
@@ -516,6 +518,9 @@ public class PypiProxyService {
         return handleUpstreamFailure(runtime, path, cached, headOnly,
             "Upstream returned " + status, now);
       });
+    } catch (PackageIntegrity.InvalidPackage invalid) {
+      if (cached.isPresent()) return reader.serveSnapshot(cached.get(), headOnly, path);
+      throw new PypiExceptions.BadUpstreamException(invalid.getMessage(), invalid);
     } catch (Blocked blocked) {
       return reader.serveSnapshot(cached.orElseThrow(() -> new PypiExceptions.PypiNotFoundException(path)),
           headOnly, path);
@@ -555,7 +560,10 @@ public class PypiProxyService {
     }
   }
 
-  private String resolvePackageUrl(RepositoryRuntime runtime, String projectName, String filename) throws Blocked {
+  record Download(String url, PackageIntegrity.Digest digest) {}
+
+  private Download resolvePackageUrl(RepositoryRuntime runtime, String projectName, String filename)
+      throws Blocked {
     if (projectName == null || projectName.isBlank()) {
       throw new PypiExceptions.PypiNotFoundException(filename);
     }
@@ -569,11 +577,22 @@ public class PypiProxyService {
         .filter(link -> rootFilename.equals(link.file()))
         .findFirst()
         .orElseThrow(() -> new PypiExceptions.PypiNotFoundException(filename));
-    String href = match.href();
+    return download(RemoteUrlBuilder.repositoryPath(runtime.proxyRemoteUrl(), upstreamIndexPath),
+        match.href(), filename.endsWith(".asc"));
+  }
+
+  static Download download(URI base, String href, boolean signature) {
     int hashIdx = href.indexOf('#');
-    if (hashIdx >= 0) href = href.substring(0, hashIdx);
-    URI base = RemoteUrlBuilder.repositoryPath(runtime.proxyRemoteUrl(), upstreamIndexPath);
-    return base.resolve(href).toString();
+    String fragment = hashIdx < 0 ? "" : href.substring(hashIdx + 1);
+    String target = hashIdx < 0 ? href : href.substring(0, hashIdx);
+    if (signature) {
+      // A detached signature is a separate file and never inherits the distribution's hash.
+      int query = target.indexOf('?');
+      target = query < 0 ? target + ".asc" : target.substring(0, query) + ".asc" + target.substring(query);
+    }
+    String sha256 = !signature && fragment.regionMatches(true, 0, "sha256=", 0, 7)
+        ? fragment.substring(7) : null;
+    return new Download(base.resolve(target).toString(), PackageIntegrity.sha256(sha256));
   }
 
   private List<PypiLink> fetchRemoteProjectLinks(
@@ -591,8 +610,10 @@ public class PypiProxyService {
         if (result.status() < 200 || result.status() >= 300) {
           throw new PypiExceptions.BadUpstreamException("Upstream returned " + result.status());
         }
-        String html = new String(UpstreamBodyReadException.readAllBytes(result.body()), StandardCharsets.UTF_8);
-        List<PypiLink> links = PypiIndex.parse(html);
+        String body = new String(UpstreamBodyReadException.readAllBytes(result.body()), StandardCharsets.UTF_8);
+        List<PypiLink> links = result.contentType() != null
+            && result.contentType().toLowerCase(java.util.Locale.ROOT).contains("json")
+            ? PypiIndex.parseJson(body) : PypiIndex.parse(body);
         if (!PypiIndex.validatesForProject(projectName, links)) {
           throw new PypiExceptions.PypiNotFoundException(projectName);
         }

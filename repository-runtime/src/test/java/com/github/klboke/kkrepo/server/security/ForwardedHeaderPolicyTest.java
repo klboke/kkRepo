@@ -106,6 +106,12 @@ class ForwardedHeaderPolicyTest {
   }
 
   @Test
+  void unresolvableExactProxyEntryFallsBackToRawValue() {
+    ForwardedHeaderPolicy policy = new ForwardedHeaderPolicy("bad host");
+    assertFalse(policy.trusted(request("127.0.0.1")));
+  }
+
+  @Test
   void preservesHostnameResolutionForExactProxyEntries() throws Exception {
     assertTrue(new ForwardedHeaderPolicy("localhost")
         .trusted(request(InetAddress.getByName("localhost").getHostAddress())));
@@ -205,6 +211,36 @@ class ForwardedHeaderPolicyTest {
     if (forwardedHost != null) request.addHeader("X-Forwarded-Host", forwardedHost);
     if (forwardedPort != null) request.addHeader("X-Forwarded-Port", forwardedPort);
     assertEquals(expected, new ForwardedHeaderPolicy("10.0.0.1").serverBaseUrl(request));
+  }
+
+  @Test
+  void redirectLocationUsesTrustedExternalOriginForMountedTargets() {
+    var request = request("10.0.0.1");
+    request.setContextPath("/kkrepo");
+    request.removeHeader("X-Forwarded-Host");
+    request.removeHeader("X-Forwarded-Port");
+    request.addHeader("X-Forwarded-Host", "registry.example.com:8443");
+    request.addHeader("X-Forwarded-Port", "8443");
+    assertEquals("https://registry.example.com:8443/kkrepo/browse/",
+        new ForwardedHeaderPolicy("10.0.0.1").redirectLocation(request, "/kkrepo/browse/"));
+    assertEquals("/kkrepo/browse/",
+        new ForwardedHeaderPolicy("").redirectLocation(request, "/kkrepo/browse/"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "/kkrepo/browse/",
+      "/kkrepo/browse/?q=java#browse/welcome",
+      "/kkrepo",
+      "/kkrepo?q=java",
+      "/kkrepo#browse/welcome",
+      "/./kkrepo/browse/?q=java#browse/welcome"
+  })
+  void redirectLocationKeepsMountedTargetsUnchanged(String target) {
+    var request = request("10.0.0.1");
+    request.setContextPath("/kkrepo");
+    assertEquals("https://registry.example.com" + target,
+        new ForwardedHeaderPolicy("10.0.0.1").redirectLocation(request, target));
   }
 
   private static MockHttpServletRequest request(String remote) {

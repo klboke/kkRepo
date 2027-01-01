@@ -120,6 +120,8 @@ abstract class StagingRuntimeContract {
     properties.put("kkrepo.security.rate-limit.login-per-minute", "0");
     a = start(properties);
     properties.put("kkrepo.staging.max-items", "3");
+    // Session URLs must also work when the application is mounted under a context path.
+    properties.put("server.servlet.context-path", "/kkrepo");
     b = start(properties);
     a.getBean(SecurityManagementService.class)
         .initializeAdmin(new AdminBootstrapCommand(PASSWORD, PASSWORD, false));
@@ -1303,6 +1305,7 @@ abstract class StagingRuntimeContract {
   }
 
   private static String url(ConfigurableApplicationContext context) {
-    return "http://127.0.0.1:" + ((WebServerApplicationContext) context).getWebServer().getPort();
+    return "http://127.0.0.1:" + ((WebServerApplicationContext) context).getWebServer().getPort()
+        + context.getEnvironment().getProperty("server.servlet.context-path", "").replaceAll("/$", "");
   }
 }

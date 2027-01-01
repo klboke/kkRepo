@@ -38,6 +38,7 @@ import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.raw.RawGroupService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
@@ -173,7 +174,8 @@ class YumServiceTest {
     RepositoryRuntime runtime = proxy(21L);
     String xml = "fedora/repodata/repomd.xml";
     var metadata = RepositoryResponse.noBody(200);
-    when(proxy.get(runtime, xml, false)).thenReturn(metadata);
+    String remote = runtime.proxyRemoteUrl() + xml;
+    when(proxy.getPinnedAssetFromUrl(runtime, xml, remote, false)).thenReturn(metadata);
     assertEquals(200, service.get(runtime, xml, false).status());
     service.get(runtime, "Packages/example.rpm", false);
     service.get(runtime, "notrepodata/repomd.xml.asc", false);
@@ -186,11 +188,34 @@ class YumServiceTest {
       return Optional.of(head);
     });
     assertEquals(head, service.get(runtime, xml + ".asc", true));
-    verify(proxy, org.mockito.Mockito.times(2)).get(runtime, xml, false);
+    verify(proxy, org.mockito.Mockito.times(2)).getPinnedAssetFromUrl(runtime, xml, remote, false);
+    verify(proxy).get(runtime, "notrepodata/repomd.xml.asc", false);
 
     // Without a local key, continue serving the upstream signature unchanged.
-    when(proxy.get(runtime, xml + ".asc", false)).thenReturn(RepositoryResponse.noBody(304));
+    when(proxy.getPinnedAssetFromUrl(runtime, xml + ".asc", remote + ".asc", false))
+        .thenReturn(RepositoryResponse.noBody(304));
     assertEquals(304, service.get(runtime, xml + ".asc", false).status());
+  }
+
+  @Test
+  void nestedGroupsApplyTheProxyMembersMetadataAgeOnlyInsideRepodata() {
+    var proxy = mock(RawProxyService.class);
+    var groups = new RawGroupService(null, proxy);
+    var service = new YumService(null, proxy, groups, null, null, null);
+    var member = proxy(21L);
+    var nested = runtime(20L, RepositoryType.GROUP, List.of(member));
+    var root = group(nested);
+    var expected = RepositoryResponse.noBody(200);
+    for (String path : List.of("repodata/repomd.xml", "el/9/x86_64/repodata/abc-primary.xml.gz",
+        "updates/repodata/repomd.xml.asc")) {
+      when(proxy.getPinnedAssetFromUrl(member, path, member.proxyRemoteUrl() + path, true))
+          .thenReturn(expected);
+      assertEquals(expected, service.get(root, path, true));
+    }
+    for (String path : List.of("Packages/demo.rpm", "old-repodata/repomd.xml", "repodata-copy/index.xml")) {
+      when(proxy.get(member, path, false)).thenReturn(expected);
+      assertEquals(expected, service.get(root, path, false));
+    }
   }
 
   @Test

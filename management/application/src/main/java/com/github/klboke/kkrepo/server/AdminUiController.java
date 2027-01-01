@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server;
 
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
@@ -12,6 +13,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.servlet.view.RedirectView;
 
 @Controller
 public class AdminUiController {
@@ -40,7 +43,16 @@ public class AdminUiController {
     return redirect(request, BROWSE);
   }
 
-  @GetMapping({"/admin", "/admin/", "/admin/index.html"})
+  // Both entry points resolve their shared assets relative to the workspace directory.
+  @GetMapping("/{workspace:admin|browse}")
+  public RedirectView workspace(@PathVariable("workspace") String workspace, HttpServletRequest request) {
+    String path = ApplicationUrls.path(request, "/" + workspace + "/");
+    RedirectView redirect = new RedirectView(forwardedHeaderPolicy.redirectLocation(request, path));
+    redirect.setPropagateQueryParams(true);
+    return redirect;
+  }
+
+  @GetMapping({"/admin/", "/admin/index.html"})
   public Object admin(HttpServletRequest request) {
     AuthenticatedSubject subject = authenticationService.authenticate(request).orElse(null);
     if (subject == null) {
@@ -65,9 +77,7 @@ public class AdminUiController {
     if (!forwardedHeaderPolicy.trusted(request)) {
       return "redirect:" + path;
     }
-    return "redirect:"
-        + forwardedHeaderPolicy.serverBaseUrl(request)
-        + request.getContextPath()
-        + path;
+    return "redirect:" + forwardedHeaderPolicy.redirectLocation(
+        request, ApplicationUrls.path(request, path));
   }
 }

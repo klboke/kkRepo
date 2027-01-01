@@ -1,3 +1,4 @@
+import { urls } from "#ui-shared/urls.js";
 import { fetchCriteriaComponents, fetchSearchComponents } from "./api.js";
 import { lucideIcon } from "../controls/icons.js";
 import { enteredSearchCriteria, hasCoordinateCriteria, showSearchCriteria } from "./criteria.js";
@@ -60,7 +61,7 @@ async function renderSearch(
   const searchedFormat = selectedSearchFormat();
   const keyword = document.getElementById("component-keyword").value.trim();
   const byCoordinates = hasCoordinateCriteria(criteria);
-  const target = `/browse/${searchHash(normalizedFormat, criteria, formatsState.activeCustomSearchFormat)}`;
+  const target = urls.browse(searchHash(normalizedFormat, criteria, formatsState.activeCustomSearchFormat));
   const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (current !== target) window.history.replaceState(null, "", target);
   window.kkrepoGlobalComponentSearch?.setKeyword(document, keyword);

@@ -19,6 +19,7 @@ import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.blob.BlobTransactionCleanup;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
@@ -26,7 +27,9 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
+import java.security.DigestInputStream;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -164,7 +167,7 @@ public class NpmAssetWriter {
     return write(runtime, storage, blobStoreId, packageId.id(), packageId, null,
         new ByteArrayInputStream(json), NpmResponseSupport.JSON, PACKAGE_ROOT,
         createdBy, createdByIp, extraBlobAttributes, extraAssetAttributes,
-        false, notifyGroupCaches, true, releaseIndex, Map.of());
+        false, notifyGroupCaches, true, releaseIndex, Map.of(), null);
   }
 
   /** Returns null if a contributing root disappeared or changed while the merge was in flight. */
@@ -184,7 +187,7 @@ public class NpmAssetWriter {
     return write(runtime, storage, blobStoreId, variant.cachePath(packageId), packageId, null,
         new ByteArrayInputStream(json), NpmResponseSupport.JSON, variant.assetKind(),
         createdBy, createdByIp, extraBlobAttributes, extraAssetAttributes,
-        false, notifyGroupCaches, variant == NpmPackumentVariant.FULL, null, sourceBlobs);
+        false, notifyGroupCaches, variant == NpmPackumentVariant.FULL, null, sourceBlobs, null);
   }
 
   public Stored writeTarball(
@@ -199,9 +202,8 @@ public class NpmAssetWriter {
       String createdBy,
       String createdByIp,
       Map<String, String> extraBlobAttributes) {
-    return write(runtime, storage, blobStoreId, packageId.tarballPath(tarballName), packageId, version,
-        body, npmTarballContentType(contentType), TARBALL,
-        createdBy, createdByIp, extraBlobAttributes, Map.of(), false, true, true);
+    return writeTarball(runtime, storage, blobStoreId, packageId, version, tarballName, body,
+        contentType, createdBy, createdByIp, extraBlobAttributes, false, null);
   }
 
   public Stored writeTarball(
@@ -216,10 +218,11 @@ public class NpmAssetWriter {
       String createdBy,
       String createdByIp,
       Map<String, String> extraBlobAttributes,
-      boolean keepResponseFile) {
+      boolean keepResponseFile,
+      PackageIntegrity.Digest expected) {
     return write(runtime, storage, blobStoreId, packageId.tarballPath(tarballName), packageId, version,
         body, npmTarballContentType(contentType), TARBALL,
-        createdBy, createdByIp, extraBlobAttributes, Map.of(), keepResponseFile, true, true);
+        createdBy, createdByIp, extraBlobAttributes, Map.of(), keepResponseFile, true, true, null, Map.of(), expected);
   }
 
   private static String npmTarballContentType(String ignored) {
@@ -269,32 +272,11 @@ public class NpmAssetWriter {
       Map<String, Object> extraAssetAttributes,
       boolean keepResponseFile,
       boolean notifyGroupCaches,
-      boolean indexBrowseNode) {
-    return write(runtime, storage, blobStoreId, path, packageId, version, body, contentType,
-        kind, createdBy, createdByIp, extraBlobAttributes, extraAssetAttributes,
-        keepResponseFile, notifyGroupCaches, indexBrowseNode, null, Map.of());
-  }
-
-  private Stored write(
-      RepositoryRuntime runtime,
-      BlobStorage storage,
-      long blobStoreId,
-      String path,
-      NpmPackageId packageId,
-      String version,
-      InputStream body,
-      String contentType,
-      String kind,
-      String createdBy,
-      String createdByIp,
-      Map<String, String> extraBlobAttributes,
-      Map<String, Object> extraAssetAttributes,
-      boolean keepResponseFile,
-      boolean notifyGroupCaches,
       boolean indexBrowseNode,
       NpmMinimumReleaseAge.ReleaseIndex releaseIndex,
-      Map<Long, Long> sourceBlobs) {
-    DigestedUpload upload = uploadWithDigests(runtime, storage, blobStoreId, path, body, extraBlobAttributes);
+      Map<Long, Long> sourceBlobs,
+      PackageIntegrity.Digest expected) {
+    DigestedUpload upload = uploadWithDigests(runtime, storage, blobStoreId, path, body, extraBlobAttributes, expected);
     try {
       cleanupAfterRollback(storage, blobStoreId, upload);
       Stored stored = executePersist(
@@ -583,14 +565,23 @@ public class NpmAssetWriter {
       long blobStoreId,
       String path,
       InputStream body,
-      Map<String, String> extraBlobAttributes) {
+      Map<String, String> extraBlobAttributes,
+      PackageIntegrity.Digest expected) {
     Path tmp = null;
     try {
+      // SHA-384 is uncommon and is the only SRI algorithm absent from the normal blob digests.
+      var extra = expected != null && expected.algorithm().equals("SHA-384")
+          ? new DigestInputStream(body, expected.newDigest()) : null;
       BufferedUpload buffered = BufferedUpload.create(
-          UpstreamBodyReadException.wrap(body), null, "kkrepo-npm-",
+          UpstreamBodyReadException.wrap(extra == null ? body : extra), null, "kkrepo-npm-",
           BufferedUpload.Checksums.WITH_SHA512);
       tmp = buffered.file();
       BufferedUpload.Digests computed = buffered.digests();
+      if (extra != null) {
+        expected.verify(HexFormat.of().formatHex(extra.getMessageDigest().digest()));
+      } else if (expected != null) {
+        expected.verify(computed);
+      }
       Digests digests = new Digests(computed.md5(), computed.sha1(), computed.sha256(),
           computed.sha512(), computed.size());
       String sha256Hex = digests.sha256();

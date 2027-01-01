@@ -1,3 +1,4 @@
+import { urls } from "#ui-shared/urls.js";
 import { AUTH_SNAPSHOT_KEY, clearSessionSnapshot, readSessionSnapshot, saveSessionSnapshot } from "#ui-shared/session-snapshot.js";
 import { permissionMatches } from "#ui-shared/permissions.js";
 import { renderAdminBootstrap } from "../account/setup.js";
@@ -20,17 +21,17 @@ export function initializeLoginReturnTo() {
 }
 
 function currentReturnTo() {
-  return `${window.location.pathname}${window.location.search}${window.location.hash}` || "/browse/";
+  return `${window.location.pathname}${window.location.search}${window.location.hash}` || urls.browse();
 }
 
 function safeLocalReturnTo(value) {
-  return window.kkrepoSafeReturnTo(value, "");
+  return urls.safeReturnTo(value, "");
 }
 
 function readPendingLoginReturnTo() {
   const params = new URLSearchParams(window.location.search);
   if (params.get("login") !== "1") return "";
-  return safeLocalReturnTo(params.get("returnTo")) || "/browse/#browse/welcome";
+  return safeLocalReturnTo(params.get("returnTo")) || urls.welcome;
 }
 
 function openPendingLoginIfRequested() {
@@ -40,7 +41,7 @@ function openPendingLoginIfRequested() {
   const hash = window.location.hash && window.location.hash.startsWith(`#${APP_HASH_PREFIX}`)
     ? window.location.hash
     : "#browse/welcome";
-  window.history.replaceState(null, "", `/browse/${hash}`);
+  window.history.replaceState(null, "", urls.browse(hash));
   window.nexusPlusLogin.open(returnTo);
 }
 
@@ -111,12 +112,12 @@ function can(permission) {
 }
 
 function adminEntryUrl() {
-  if (can("nexus:*")) return "/admin/";
-  if (can("nexus:security-scanning:read")) return "/admin/#admin/security/artifact-scanning";
+  if (can("nexus:*")) return urls.admin();
+  if (can("nexus:security-scanning:read")) return urls.admin("#admin/security/artifact-scanning");
   if (["read", "create", "update", "delete"].some(action => can(`nexus:selectors:${action}`))) {
-    return "/admin/#admin/repository/content-selectors";
+    return urls.admin("#admin/repository/content-selectors");
   }
-  return can("nexus:settings:read") ? "/admin/#admin/system/proxy-settings" : null;
+  return can("nexus:settings:read") ? urls.admin("#admin/system/proxy-settings") : null;
 }
 
 function updateTopbarAuth() {
@@ -133,7 +134,7 @@ function updateTopbarAuth() {
   if (adminLink) {
     const entryUrl = adminEntryUrl();
     adminLink.hidden = !signedIn || !entryUrl;
-    adminLink.href = entryUrl || "/admin/";
+    adminLink.href = entryUrl || urls.admin();
   }
   loginButton.hidden = signedIn;
   userMenu.hidden = !signedIn;
@@ -166,7 +167,7 @@ function login() {
 
 function logout() {
   clearSessionSnapshot();
-  window.location.href = `/internal/security/logout?returnTo=${encodeURIComponent("/browse/#browse/welcome")}`;
+  window.location.href = urls.logout();
 }
 
 export {
