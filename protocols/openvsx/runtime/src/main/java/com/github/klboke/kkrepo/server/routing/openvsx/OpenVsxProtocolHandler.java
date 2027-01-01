@@ -4,7 +4,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.openvsx.OpenVsxCoordinates;
 import com.github.klboke.kkrepo.protocol.openvsx.OpenVsxPath;
 import com.github.klboke.kkrepo.protocol.openvsx.OpenVsxPathParser;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -74,10 +74,9 @@ public class OpenVsxProtocolHandler implements RepositoryProtocolHandler {
   public ResponseEntity<?> handle(RepositoryProtocolRequest context) throws IOException {
     HttpServletRequest request = context.servletRequest();
     com.github.klboke.kkrepo.server.runtime.RepositoryRuntime runtime = context.runtime();
-    // `RepositoryUrlPrefix.path(request)` already ends in `/`; strip it so the metadata builders'
-    // own `"/" + repository` concatenation does not generate `//` links.
-    String baseUrl = (serverBaseUrl(request) + request.getContextPath()
-        + RepositoryUrlPrefix.path(request)).replaceAll("/+$", "");
+    // The metadata builders append "/" + repository themselves.
+    String baseUrl = ApplicationUrls.repositoryUrl(request, forwardedHeaderPolicy, "")
+        .replaceAll("/+$", "");
     String repository = runtime.name();
     OpenVsxQuery query = OpenVsxQuery.from(request);
     try {
@@ -211,10 +210,6 @@ public class OpenVsxProtocolHandler implements RepositoryProtocolHandler {
     ConditionalResponses.addValidators(headers, response.etag(), response.lastModified());
     response.headers().forEach(headers::add);
     return headers;
-  }
-
-  private String serverBaseUrl(HttpServletRequest request) {
-    return forwardedHeaderPolicy.serverBaseUrl(request);
   }
 
   private static String actor(HttpServletRequest request) {

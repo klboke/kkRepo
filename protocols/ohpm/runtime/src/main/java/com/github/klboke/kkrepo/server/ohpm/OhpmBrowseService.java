@@ -8,7 +8,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmBrowsePath;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmGroupMetadata;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmIntegrity;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -28,7 +28,7 @@ public class OhpmBrowseService {
 
   public String downloadUrl(RepositoryRecord visible, RepositoryRecord source, String publicPath) {
     OhpmBrowsePath path = OhpmBrowsePath.parse(publicPath);
-    String url = RepositoryUrlPrefix.currentPath() + visible.name() + "/" + path.storagePath();
+    String url = ApplicationUrls.repositoryPath(visible.name()) + "/" + path.storagePath();
     if (visible.type() != RepositoryType.GROUP) return url;
     JsonNode dist = metadata(source, path).path("versions").path(path.version()).path("dist");
     try {

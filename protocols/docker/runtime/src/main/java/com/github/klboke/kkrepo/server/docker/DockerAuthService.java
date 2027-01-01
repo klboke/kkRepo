@@ -448,7 +448,9 @@ public class DockerAuthService {
       String imageName;
       if (connectorRepository != null && !connectorRepository.isBlank()) {
         repository = connectorRepository;
-        imageName = connectorImageName(connectorRepository, name);
+        // As in DockerTarget, the port selects the repository. Every segment of the
+        // requested name belongs to the image, even if the first one equals the repository.
+        imageName = name;
       } else {
         String[] nameParts = name.split("/", 2);
         repository = nameParts[0];
@@ -462,14 +464,6 @@ public class DockerAuthService {
       scopes.add(new Scope(repository, imageName, actions));
     }
     return scopes;
-  }
-
-  private static String connectorImageName(String connectorRepository, String scopeName) {
-    if (scopeName == null || scopeName.isBlank() || scopeName.equals(connectorRepository)) {
-      return "";
-    }
-    String prefix = connectorRepository + "/";
-    return scopeName.startsWith(prefix) ? scopeName.substring(prefix.length()) : scopeName;
   }
 
   private static String connectorRepositoryOrNull(HttpServletRequest request) {
@@ -486,10 +480,14 @@ public class DockerAuthService {
       return false;
     }
     for (PermissionAction permission : permissions) {
-      if (accessDecisionService.decide(
-          subject,
-          new RepositoryPermission(repository, RepositoryFormat.DOCKER, imageName, permission))
-          .allowed()) {
+      RepositoryPermission requested =
+          new RepositoryPermission(repository, RepositoryFormat.DOCKER, imageName, permission);
+      // Docker requests repository:<image>:pull before it supplies a tag or digest. Only defer
+      // for an exact image scope. The filter checks every concrete path with the current roles.
+      if (permission == PermissionAction.READ && imageName != null && !imageName.isBlank()) {
+        return accessDecisionService.mayRequestScope(subject, requested);
+      }
+      if (accessDecisionService.decide(subject, requested).allowed()) {
         return true;
       }
     }

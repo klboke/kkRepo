@@ -1,3 +1,4 @@
+import { urls } from "#ui-shared/urls.js";
 import { showMyToken } from "../account/tokens.js";
 import { repositoryExists, showRepositoryList } from "../repositories/list.js";
 import { encodeSearchCriteria, parseSearchCriteria } from "../search/criteria.js";
@@ -295,7 +296,7 @@ function parseBrowseHash() {
 }
 
 function pushBrowseRoute(hash) {
-  const target = `/browse/${hash}`;
+  const target = urls.browse(hash);
   const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (current !== target) {
     window.history.pushState(null, "", target);
@@ -304,7 +305,7 @@ function pushBrowseRoute(hash) {
 
 function canonicalizeBrowseRoute() {
   if (!window.location.hash.startsWith(`#${APP_HASH_PREFIX}`)) return;
-  window.history.replaceState(null, "", `/browse/${window.location.hash}`);
+  window.history.replaceState(null, "", urls.browse(window.location.hash));
 }
 
 function showWelcome(syncHash = true) {

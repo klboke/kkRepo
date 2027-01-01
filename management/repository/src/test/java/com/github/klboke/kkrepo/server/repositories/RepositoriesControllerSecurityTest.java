@@ -510,7 +510,7 @@ class RepositoriesControllerSecurityTest {
     private String deletedName;
 
     private StubRepositoryService() {
-      super(null, null, null, null, "/repository");
+      super(null, null, null, null);
     }
 
     @Override

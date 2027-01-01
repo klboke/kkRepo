@@ -36,6 +36,54 @@ class DockerRegistryBlackBoxCompatibilityTest {
       .build();
 
   @Test
+  void selectorReadAllowsRootImagePullOnly() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    var image = setting("compat.docker.selectorImage", "COMPAT_DOCKER_SELECTOR_IMAGE");
+    var username = setting("compat.docker.selectorUsername", "COMPAT_DOCKER_SELECTOR_USERNAME");
+    var password = setting("compat.docker.selectorPassword", "COMPAT_DOCKER_SELECTOR_PASSWORD");
+    assumeTrue(config.enabled() && config.configured() && image.isPresent()
+        && username.isPresent() && password.isPresent(), "Requires the Docker selector reader fixture");
+    String tag = setting("compat.docker.selectorTag", "COMPAT_DOCKER_SELECTOR_TAG").orElse("latest");
+    for (Endpoint registry : List.of(config.nexus(), config.nexusPlus())) {
+      Endpoint reader = new Endpoint(registry.name(), registry.baseUrl(), username, password);
+      String root = image.orElseThrow();
+      String bearer = pullBearer(reader, root);
+      String manifest = root + "/manifests/";
+      Exchange head = pull(reader, bearer, "HEAD", manifest + tag);
+      assertEquals(200, head.status(), reader.name() + " root manifest HEAD");
+      String digest = head.header(DockerConstants.CONTENT_DIGEST_HEADER).orElseThrow();
+      Exchange byDigest = pull(reader, bearer, "GET", manifest + digest);
+      assertEquals(200, byDigest.status(), reader.name() + " root manifest GET");
+      assertEquals(digest, "sha256:" + sha256(byDigest.body()));
+      String blob = JSON.readTree(byDigest.body()).required("config").required("digest").asText();
+      Exchange configBlob = pull(reader, bearer, "GET", root + "/blobs/" + blob);
+      assertEquals(200, configBlob.status(), reader.name() + " config GET");
+      assertEquals(blob, "sha256:" + sha256(configBlob.body()));
+
+      String nested = "team/" + root;
+      assertEquals(401, pull(reader, pullBearer(reader, nested), "HEAD", nested + "/manifests/" + tag).status(),
+          reader.name() + " namespaced image");
+    }
+  }
+
+  private static String pullBearer(Endpoint reader, String image) throws Exception {
+    // Use the configured connector origin for credentials, even if a challenge advertises another host.
+    String base = stripTrailingSlash(reader.baseUrl().orElseThrow());
+    String path = reader.name().equals("nexus") ? "/v2/token" : "/service/rest/v1/docker/token";
+    URI tokenUri = URI.create(base + path + "?service=" + encode(URI.create(base).getAuthority())
+        + "&scope=" + encode("repository:" + image + ":pull"));
+    Exchange response = get(reader, tokenUri, "application/json", true);
+    assertEquals(200, response.status(), reader.name() + " token for " + image);
+    return "Bearer " + JSON.readTree(response.body()).required("token").asText();
+  }
+
+  private static Exchange pull(Endpoint endpoint, String bearer, String method, String path) throws Exception {
+    return send(HttpRequest.newBuilder(endpoint.v2(path)).timeout(Duration.ofSeconds(30))
+        .header("Authorization", bearer).header("Accept", dockerAccept())
+        .method(method, HttpRequest.BodyPublishers.noBody()));
+  }
+
+  @Test
   void writableGroupPushIsReadableFromGroupAndDesignatedHostedConnector() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.enabled() && config.configured() && config.writeEnabled()

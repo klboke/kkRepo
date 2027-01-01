@@ -30,7 +30,7 @@ class BrowseCondaContractTest {
     assertTrue(javascript.contains("form.append(\"conda.subdir\""));
     assertTrue(javascript.contains("form.append(\"conda.asset\""));
     assertTrue(stylesheet.contains(".format-logo-conda"));
-    assertTrue(stylesheet.contains("/browse/assets/formats/conda.svg"));
+    assertTrue(stylesheet.contains("./formats/conda.svg"));
     try (InputStream icon = getClass().getResourceAsStream(
         "/META-INF/resources/browse/assets/formats/conda.svg")) {
       assertNotNull(icon);

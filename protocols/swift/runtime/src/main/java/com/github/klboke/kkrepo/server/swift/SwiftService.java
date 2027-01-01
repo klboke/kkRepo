@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.swift;
 
 import com.github.klboke.kkrepo.core.WritePolicy;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.AccessDecisionService;
@@ -449,7 +449,7 @@ public class SwiftService {
             ip,
             lease);
         String base = repositoryBaseUrl == null || repositoryBaseUrl.isBlank()
-            ? RepositoryUrlPrefix.currentPath() + runtime.name() + "/"
+            ? ApplicationUrls.repositoryPath(runtime.name()) + "/"
             : repositoryBaseUrl;
         String location = releaseUrl(base, release);
         return json(
@@ -1375,7 +1375,7 @@ public class SwiftService {
           null,
           null,
           "PROXY",
-          RepositoryUrlPrefix.currentPath() + runtime.name() + "/"
+          ApplicationUrls.repositoryPath(runtime.name()) + "/"
               + coordinates.owner() + "/" + coordinates.repository() + "/" + observed.version(),
           null,
           409,

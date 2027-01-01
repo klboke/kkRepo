@@ -52,6 +52,20 @@ Hosted write policy 作用于完整 module version：
 - `ALLOW_ONCE`：任一 release asset 已存在时拒绝重复 coordinate。
 - `ALLOW`：在一个事务中替换三类 release asset，并回收不再引用的旧 blob。
 
+## 修复已缓存的模块 ZIP
+
+Go 代理在首次缓存和替换 ZIP 前会打开中央目录。即使上游返回的 HTTP 长度与截断后的
+文件大小一致，也能识别缺少 ZIP 尾部的文件。这项检查不会解压各个条目，Go 客户端仍需
+通过 `go.sum` 验证模块内容。
+
+如果上游已恢复，旧 ZIP 依然无法使用，可对代理仓库执行 **Invalidate cache**。即使
+`contentMaxAgeMinutes=-1`，下次读取也会重新获取完整文件。普通 TTL 到期仍可发送条件请求。
+各副本共享缓存版本号，本地缓存的版本号过期前可能有短暂延迟。
+
+升级时不会扫描存量文件。没有记录缓存版本号的旧条目按版本 0 处理。仓库版本号大于 0 时，
+首次访问这些条目会触发刷新。刷新失败时仍保留旧文件。如果旧文件也已损坏，可在 Browse
+中删除对应资产，避免继续提供损坏的副本。
+
 ## 配置 Go 客户端
 
 把 `GOPROXY` 指向 group：

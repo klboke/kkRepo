@@ -6,8 +6,6 @@ import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.ServletContextInitializer;
 import org.springframework.stereotype.Component;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 
 /** Immutable deployment configuration shared by routing, security and public URL generation. */
 @Component
@@ -35,14 +33,11 @@ public final class RepositoryUrlPrefix implements ServletContextInitializer {
 
   /** Includes the separator preceding the repository name; safe before MVC request context setup. */
   public static String path(HttpServletRequest request) {
-    ServletContext context = request == null ? null : request.getServletContext();
-    Object configured = context == null ? null : context.getAttribute(ATTRIBUTE);
-    return (configured instanceof String value ? value : DEFAULT) + "/";
+    return pathIn(request == null ? null : request.getServletContext());
   }
 
-  /** For URL projections during a servlet request. No mutable static or cross-request state. */
-  public static String currentPath() {
-    return path(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs
-        ? attrs.getRequest() : null);
+  static String pathIn(ServletContext context) {
+    Object configured = context == null ? null : context.getAttribute(ATTRIBUTE);
+    return (configured instanceof String value ? value : DEFAULT) + "/";
   }
 }

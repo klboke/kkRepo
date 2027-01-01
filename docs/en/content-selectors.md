@@ -43,6 +43,8 @@ For a group repository, privileges scoped to that group apply to requests throug
 
 Actions follow the existing protocol mappings, including generic `PUT → edit` even when the asset is new. See [Security Model](security-model.md) for the complete action mapping. Exercise care with root-targeted upload APIs: a path check cannot infer package coordinates that have not yet been parsed from a request body.
 
+Docker pulls match each Registry V2 request path. Preview matches stored asset paths. Before upgrading, review the [Docker read selector examples](repository-guides/docker-oci.md#check-docker-read-selectors-before-upgrading).
+
 ## API and preview limits
 
 Selector CRUD uses the Nexus REST routes:

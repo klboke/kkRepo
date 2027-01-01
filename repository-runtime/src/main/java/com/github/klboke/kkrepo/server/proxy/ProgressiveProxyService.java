@@ -84,10 +84,19 @@ public class ProgressiveProxyService {
       HttpRemoteFetcher.Request request, String path, RepositoryRuntime runtime, boolean eligible,
       String expectedSha256, Validator validator, HttpRemoteFetcher.ResultHandler<RepositoryResponse> buffered)
       throws IOException {
+    return fetchPackage(service, fetcher, request, path, runtime, eligible,
+        PackageIntegrity.sha256(expectedSha256), validator, buffered);
+  }
+
+  public static RepositoryResponse fetchPackage(ProgressiveProxyService service, HttpRemoteFetcher fetcher,
+      HttpRemoteFetcher.Request request, String path, RepositoryRuntime runtime, boolean eligible,
+      PackageIntegrity.Digest digest, Validator validator,
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> buffered)
+      throws IOException {
     if (service == null || !eligible) return fetcher.fetchWithBodyRetry(request, path, buffered);
-    return service.fetch(fetcher::fetch,
+    return service.fetchChecked(fetcher::fetch,
         (req, handler) -> fetcher.fetchWithBodyRetry(req, path, handler),
-        request, path, runtime, expectedSha256, validator, buffered,
+        request, path, runtime, digest, validator, buffered,
         transfer -> {
           RepositoryResponse response = RepositoryResponse.ok(transfer.body(), transfer.length(),
               transfer.contentType(), transfer.headers().get("ETag"), transfer.lastModified()).withStatus(transfer.status());
@@ -126,6 +135,15 @@ public class ProgressiveProxyService {
   public <T> T fetch(RemoteFetch fetcher, BufferedFetch<T> fallback,
       HttpRemoteFetcher.Request request, String path,
       RepositoryRuntime runtime, String expectedSha256, Validator validator,
+      HttpRemoteFetcher.ResultHandler<T> buffered, Function<Transfer, T> responseFactory,
+      Discard<T> discard) throws IOException {
+    return fetchChecked(fetcher, fallback, request, path, runtime, PackageIntegrity.sha256(expectedSha256),
+        validator, buffered, responseFactory, discard);
+  }
+
+  private <T> T fetchChecked(RemoteFetch fetcher, BufferedFetch<T> fallback,
+      HttpRemoteFetcher.Request request, String path,
+      RepositoryRuntime runtime, PackageIntegrity.Digest expected, Validator validator,
       HttpRemoteFetcher.ResultHandler<T> buffered, Function<Transfer, T> responseFactory,
       Discard<T> discard) throws IOException {
     HttpServletRequest client = currentRequest();
@@ -231,7 +249,7 @@ public class ProgressiveProxyService {
         };
         transferred = result.detachBody();
         InputStream body = new ProgressiveBody(transferred, result.contentLength(), file,
-            partial ? null : expectedSha256, partial ? null : candidate -> {
+            partial ? null : expected, partial ? null : candidate -> {
               if (validator != null) validator.validate(candidate);
               for (Validator check : hooks.validators) check.validate(candidate);
             }, complete, permit);
@@ -327,24 +345,23 @@ public class ProgressiveProxyService {
     private final InputStream upstream;
     private final Path file;
     private final OutputStream stage;
-    private final String expectedSha256;
+    private final PackageIntegrity.Digest expected;
     private final Validator validator;
     private final Runnable complete;
     private final AutoCloseable permit;
-    private final MessageDigest sha256;
+    private final MessageDigest digest;
     private final byte[] block = new byte[BUFFER_SIZE];
     private long remaining;
     private int position, available;
     private boolean finished, closed;
 
-    ProgressiveBody(InputStream upstream, long length, Path file, String expectedSha256,
+    ProgressiveBody(InputStream upstream, long length, Path file, PackageIntegrity.Digest expected,
         Validator validator, Runnable complete, AutoCloseable permit) throws IOException {
       this.upstream = upstream; this.remaining = length; this.file = file;
       this.stage = file == null ? OutputStream.nullOutputStream() : Files.newOutputStream(file);
-      this.expectedSha256 = expectedSha256; this.validator = validator;
+      this.expected = expected; this.validator = validator;
       this.complete = complete; this.permit = permit;
-      try { this.sha256 = MessageDigest.getInstance("SHA-256"); }
-      catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+      this.digest = expected == null ? null : expected.newDigest();
     }
 
     @Override public int read() throws IOException {
@@ -362,18 +379,19 @@ public class ProgressiveProxyService {
           int read = upstream.read(block, 0, (int) Math.min(block.length, remaining));
           if (read < 0) throw new IOException("Incomplete upstream response");
           if (read == 0) return 0;
-          sha256.update(block, 0, read);
+          if (digest != null) digest.update(block, 0, read);
           stage.write(block, 0, read);
           remaining -= read;
           position = 0; available = read;
           if (remaining == 0) {
             if (upstream.read() != -1) throw new IOException("Upstream response exceeds declared length");
             stage.close();
-            if (expectedSha256 != null && !expectedSha256.isBlank()
-                && !expectedSha256.equalsIgnoreCase(HexFormat.of().formatHex(sha256.digest()))) {
-              throw new IOException("Upstream SHA-256 mismatch");
+            try {
+              if (expected != null) expected.verify(HexFormat.of().formatHex(digest.digest()));
+              if (validator != null) validator.validate(file);
+            } catch (PackageIntegrity.InvalidPackage invalid) {
+              throw new IOException(invalid.getMessage(), invalid);
             }
-            if (validator != null) validator.validate(file);
             upstream.close();
             finished = true;
             complete.run();

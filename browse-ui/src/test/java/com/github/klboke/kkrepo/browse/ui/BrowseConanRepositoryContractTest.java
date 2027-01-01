@@ -27,7 +27,7 @@ class BrowseConanRepositoryContractTest {
     assertTrue(javascript.contains("Nexus-compatible Browse path"));
     assertTrue(javascript.contains("`/packages/${packageId}/revisions/${prev}/files`"));
     assertTrue(stylesheet.contains(".format-logo-conan"));
-    assertTrue(stylesheet.contains("/browse/assets/formats/conan.svg"));
+    assertTrue(stylesheet.contains("./formats/conan.svg"));
     try (InputStream icon = getClass().getResourceAsStream(
         "/META-INF/resources/browse/assets/formats/conan.svg")) {
       assertNotNull(icon);

@@ -1,3 +1,4 @@
+import { urls } from "#ui-shared/urls.js";
 import { copyWithFeedback } from "../controls/clipboard.js";
 import { iconForFile, lucideIcon } from "../controls/icons.js";
 import { escapeHtml, formatBytesDetail, formatInstant } from "./format.js";
@@ -278,7 +279,7 @@ async function fetchAssetAttributes(entry) {
     });
     if (res.status === 401) {
       sessionStorage.removeItem(AUTH_SNAPSHOT_KEY);
-      window.location.href = "/browse/#browse/welcome";
+      window.location.href = urls.welcome;
       return null;
     }
     if (!res.ok) return null;

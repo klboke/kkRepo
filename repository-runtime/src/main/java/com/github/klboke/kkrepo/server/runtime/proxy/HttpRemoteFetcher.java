@@ -4,7 +4,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -67,7 +66,6 @@ public class HttpRemoteFetcher {
         outboundPolicy,
         metrics,
         null,
-        "HTTP_1_1",
         DEFAULT_SEARCH_TIMEOUT.toSeconds(),
         DEFAULT_METADATA_TIMEOUT.toSeconds(),
         DEFAULT_CONTENT_TIMEOUT.toSeconds(),
@@ -80,7 +78,6 @@ public class HttpRemoteFetcher {
       OutboundRequestPolicy outboundPolicy,
       KkRepoMetrics metrics,
       ProxiedHttpClientFactory proxyFactory,
-      @Value("${kkrepo.proxy.remote-http-version:HTTP_1_1}") String remoteHttpVersion,
       @Value("${kkrepo.proxy.search-timeout-seconds:30}") long searchTimeoutSeconds,
       @Value("${kkrepo.proxy.metadata-timeout-seconds:60}") long metadataTimeoutSeconds,
       @Value("${kkrepo.proxy.content-timeout-seconds:${kkrepo.proxy.get-timeout-seconds:120}}") long contentTimeoutSeconds,
@@ -94,11 +91,6 @@ public class HttpRemoteFetcher {
     this.contentTimeout = Duration.ofSeconds(Math.max(1L, contentTimeoutSeconds));
     this.headTimeout = Duration.ofSeconds(Math.max(1L, headTimeoutSeconds));
     this.bodyReadRetryAttempts = Math.max(0, bodyReadRetryAttempts);
-    if (httpVersion(remoteHttpVersion) == HttpClient.Version.HTTP_2) {
-      log.warn(
-          "kkrepo.proxy.remote-http-version=HTTP_2 is ignored because DNS-pinned outbound "
-              + "connections currently use Apache HttpClient 5 classic (HTTP/1.1)");
-    }
   }
 
   /** Issues a conditional GET (or HEAD) and returns the streaming body for the caller to drain. */
@@ -219,9 +211,9 @@ public class HttpRemoteFetcher {
     OutboundProxyConfig proxy = OutboundProxyConfig.forTarget(req.outboundProxy(), req.url());
     ProxiedHttpClientFactory.ProxiedResponse response = null;
     try {
-      if (req.ntlmCredentials() == null) {
-        response = proxyFactory.execute(req.repository(), proxy, req.method(),
-            target, headers, req.requestBody(), timeout.toMillis());
+      if (req.ntlmCredentials() == null && req.requestBody() == null) {
+        response = proxyFactory.executeRepositoryRead(
+            req.repository(), proxy, req.method(), target, headers, timeout.toMillis());
       } else {
         response = proxyFactory.execute(req.repository(), proxy, req.method(),
             target, headers, req.requestBody(), timeout.toMillis(), req.ntlmCredentials());
@@ -323,15 +315,6 @@ public class HttpRemoteFetcher {
     } catch (RuntimeException ignored) {
       return "unknown";
     }
-  }
-
-  static HttpClient.Version httpVersion(String configured) {
-    String value = configured == null ? "" : configured.trim().toUpperCase(Locale.ROOT);
-    value = value.replace('-', '_').replace('.', '_').replace('/', '_');
-    return switch (value) {
-      case "HTTP_2", "HTTP2", "2" -> HttpClient.Version.HTTP_2;
-      default -> HttpClient.Version.HTTP_1_1;
-    };
   }
 
   private static void logBodyRetry(

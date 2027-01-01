@@ -24,7 +24,7 @@ class BrowseGlobalComponentSearchContractTest {
     String accountMenuStylesheet =
         resource("/META-INF/resources/browse/assets/account-menu.css");
 
-    assertTrue(index.contains("data-global-component-search action=\"/browse/\""));
+    assertTrue(index.contains("data-global-component-search action=\"../browse/\""));
     assertTrue(index.indexOf("class=\"top-spacer\"")
         < index.indexOf("<form class=\"global-component-search\""));
     assertTrue(index.contains("placeholder=\"Search components\""));
@@ -76,7 +76,7 @@ class BrowseGlobalComponentSearchContractTest {
     assertTrue(browseStylesheet.contains("top: calc(100% + 6px);"));
     assertTrue(browseStylesheet.contains(".search-format-option .format-logo"));
 
-    assertTrue(sharedJavascript.contains("/browse/#browse/search/all"));
+    assertTrue(sharedJavascript.contains("kkrepoUrls.browse(\"#browse/search/all\")"));
     assertTrue(sharedJavascript.contains("locationRef.assign(destination)"));
     assertTrue(sharedStylesheet.contains(".global-component-search input:focus-visible"));
     assertFalse(sharedStylesheet.contains("height: 34px;"));

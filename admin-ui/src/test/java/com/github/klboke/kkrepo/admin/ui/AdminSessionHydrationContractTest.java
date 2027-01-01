@@ -29,7 +29,8 @@ class AdminSessionHydrationContractTest {
 
   private String resource(String path) throws IOException {
     try (InputStream stream = getClass().getResourceAsStream(path)) {
-      return new String(Objects.requireNonNull(stream).readAllBytes(), StandardCharsets.UTF_8);
+      return new String(Objects.requireNonNull(stream).readAllBytes(), StandardCharsets.UTF_8)
+          .replace("\r\n", "\n");
     }
   }
 }

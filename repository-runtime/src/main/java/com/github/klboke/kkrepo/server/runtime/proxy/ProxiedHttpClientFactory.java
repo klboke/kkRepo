@@ -12,6 +12,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.HttpRoute;
@@ -19,12 +20,16 @@ import org.apache.hc.client5.http.auth.AuthScope;
 import org.apache.hc.client5.http.auth.UsernamePasswordCredentials;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.config.TlsConfig;
+import org.apache.hc.client5.http.impl.async.CloseableHttpAsyncClient;
+import org.apache.hc.client5.http.impl.async.HttpAsyncClients;
 import org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.DefaultHttpClientConnectionOperator;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.impl.nio.PoolingAsyncClientConnectionManagerBuilder;
 import org.apache.hc.client5.http.io.DetachedSocketFactory;
 import org.apache.hc.client5.http.io.HttpClientConnectionOperator;
 import org.apache.hc.client5.http.protocol.HttpClientContext;
@@ -42,6 +47,8 @@ import org.apache.hc.core5.http.URIScheme;
 import org.apache.hc.core5.http.config.Lookup;
 import org.apache.hc.core5.http.config.RegistryBuilder;
 import org.apache.hc.core5.http.io.support.ClassicRequestBuilder;
+import org.apache.hc.core5.http2.HttpVersionPolicy;
+import org.apache.hc.core5.io.CloseMode;
 import org.apache.hc.core5.net.NamedEndpoint;
 import org.apache.hc.core5.net.URIAuthority;
 import org.apache.hc.core5.util.Timeout;
@@ -79,6 +86,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class ProxiedHttpClientFactory implements AutoCloseable {
   private static final Logger log = LoggerFactory.getLogger(ProxiedHttpClientFactory.class);
+  private static final int MAX_CONNECTIONS = 50;
+  private static final int MAX_PER_ROUTE = 20;
   private static final String ORIGINAL_TARGET_CONTEXT =
       ProxiedHttpClientFactory.class.getName() + ".originalTarget";
   // HttpClient turns a null DNS answer into an unresolved socket address. The SOCKS socket then
@@ -97,6 +106,7 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
 
   private final LocalCache<String, CloseableHttpClient> cache;
   private final CloseableHttpClient directClient;
+  private final CloseableHttpAsyncClient negotiatingClient;
   private final Duration idleTtl;
   private final Duration connectTimeout;
   private final Duration connectionRequestTimeout;
@@ -107,7 +117,8 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
       @Value("${kkrepo.outbound-proxy.idle-ttl-ms:3600000}") long idleTtlMillis,
       @Value("${kkrepo.outbound-proxy.connect-timeout-ms:10000}") long connectTimeoutMillis,
       @Value("${kkrepo.outbound-proxy.connection-request-timeout-ms:10000}") long connectionRequestTimeoutMillis,
-      OutboundTlsTrust tlsTrust) {
+      OutboundTlsTrust tlsTrust,
+      @Value("${kkrepo.proxy.remote-http-version:HTTP_1_1}") String remoteHttpVersion) {
     this.tlsTrust = tlsTrust;
     this.idleTtl = Duration.ofMillis(Math.max(1L, idleTtlMillis));
     this.connectTimeout = Duration.ofMillis(Math.max(1L, connectTimeoutMillis));
@@ -118,6 +129,21 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
         .removalListener((key, client, cause) -> closeQuietly(client))
         .build();
     this.directClient = buildDirect();
+    this.negotiatingClient = prefersHttp2(remoteHttpVersion) ? buildNegotiatingClient() : null;
+  }
+
+  static boolean prefersHttp2(String configured) {
+    String value = configured == null ? "" : configured.trim().toUpperCase(Locale.ROOT);
+    return switch (value.replace('-', '_').replace('.', '_').replace('/', '_')) {
+      case "HTTP_2", "HTTP2", "2" -> true;
+      default -> false;
+    };
+  }
+
+  public ProxiedHttpClientFactory(
+      long idleTtlMillis, long connectTimeoutMillis, long connectionRequestTimeoutMillis,
+      OutboundTlsTrust tlsTrust) {
+    this(idleTtlMillis, connectTimeoutMillis, connectionRequestTimeoutMillis, tlsTrust, "HTTP_1_1");
   }
 
   public ProxiedHttpClientFactory(long idleTtlMillis, long connectTimeoutMillis) {
@@ -186,6 +212,9 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
     cache.invalidateAll();
     cache.cleanUp();
     closeQuietly(directClient);
+    if (negotiatingClient != null) {
+      negotiatingClient.close(CloseMode.GRACEFUL);
+    }
   }
 
   private static void closeQuietly(CloseableHttpClient client) {
@@ -197,6 +226,19 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
     } catch (IOException ignored) {
       // best effort — releasing the pool is what matters
     }
+  }
+
+  /**
+   * Only repository reads opt into ALPN. Authentication services, writes, NTLM and explicit
+   * proxy tunnels keep their classic clients. Redirects re-enter here after policy resolution.
+   */
+  public ProxiedResponse executeRepositoryRead(
+      String owner, OutboundProxyConfig config, String method, ResolvedHttpTarget target,
+      Map<String, String> headers, long responseTimeoutMillis) throws IOException {
+    if (!"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
+      throw new IllegalArgumentException("repository read requires GET or HEAD");
+    }
+    return execute(owner, config, method, target, headers, null, responseTimeoutMillis, null, true);
   }
 
   /**
@@ -252,11 +294,18 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
    * rebuildable, idle-expiring pool. Every replica selects its pool from the current database
    * snapshot, so rotated credentials cannot reuse an older authenticated connection.
    */
-  @SuppressWarnings({"resource", "deprecation"}) // Explicit compatibility with NTLM-only upstreams.
   public ProxiedResponse execute(
       String owner, OutboundProxyConfig config, String method, ResolvedHttpTarget target,
       Map<String, String> headers, byte[] body, long responseTimeoutMillis, NtlmCredentials ntlm)
       throws IOException {
+    return execute(owner, config, method, target, headers, body, responseTimeoutMillis, ntlm, false);
+  }
+
+  @SuppressWarnings({"resource", "deprecation"}) // Shared pools and opt-in NTLM compatibility.
+  private ProxiedResponse execute(
+      String owner, OutboundProxyConfig config, String method, ResolvedHttpTarget target,
+      Map<String, String> headers, byte[] body, long responseTimeoutMillis, NtlmCredentials ntlm,
+      boolean repositoryRead) throws IOException {
     if (target == null) {
       throw new IllegalArgumentException("resolved outbound target is required");
     }
@@ -279,13 +328,17 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
         .setProxyPreferredAuthSchemes(ntlm == null ? null : java.util.List.of("Basic", "Digest"))
         .build();
     String requestMethod = method == null || method.isBlank() ? "GET" : method;
+    RequestExecutor transport = repositoryRead && negotiatingClient != null && !proxyEnabled
+        && URIScheme.HTTPS.same(target.uri().getScheme())
+        ? (host, request, context) -> StreamingAsyncResponse.open(negotiatingClient, host, request, context)
+        : client::executeOpen;
     if (target.proxyResolvesDns()) {
       if (!proxyEnabled) {
         throw new IllegalArgumentException(
             "proxy-resolved outbound target requires an enabled proxy config");
       }
       return executeAtTarget(
-          client, config, requestMethod, target.uri(), null, true, headers, body, requestConfig, ntlm);
+          transport, config, requestMethod, target.uri(), null, true, headers, body, requestConfig, ntlm);
     }
     boolean retryable =
         "GET".equalsIgnoreCase(requestMethod) || "HEAD".equalsIgnoreCase(requestMethod);
@@ -293,10 +346,10 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
     for (InetAddress address : target.addresses()) {
       try {
         return executeAtTarget(
-            client, config, requestMethod, target.uri(), address, false, headers, body, requestConfig, ntlm);
+            transport, config, requestMethod, target.uri(), address, false, headers, body, requestConfig, ntlm);
       } catch (IOException e) {
         failure = e;
-        if (!retryable) {
+        if (!retryable || Thread.currentThread().isInterrupted()) {
           throw e;
         }
       }
@@ -304,9 +357,14 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
     throw failure != null ? failure : new IOException("resolved outbound target has no addresses");
   }
 
-  @SuppressWarnings("resource") // the client is pooled and closed by this factory, not per request
+  @FunctionalInterface
+  private interface RequestExecutor {
+    ClassicHttpResponse open(HttpHost target, ClassicHttpRequest request, HttpClientContext context)
+        throws IOException;
+  }
+
   private ProxiedResponse executeAtTarget(
-      CloseableHttpClient client,
+      RequestExecutor transport,
       OutboundProxyConfig config,
       String method,
       URI uri,
@@ -353,8 +411,7 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
     context.setRequestConfig(requestConfig);
     context.setAttribute(ORIGINAL_TARGET_CONTEXT, originalTarget);
     if (ntlm != null) configureNtlm(context, connectionTarget, originalTarget, config, ntlm);
-    // executeOpen returns a live, caller-closed response required by streaming callers.
-    ClassicHttpResponse response = client.executeOpen(connectionTarget, request, context);
+    ClassicHttpResponse response = transport.open(connectionTarget, request, context);
     Map<String, String> responseHeaders = new LinkedHashMap<>();
     for (Header header : response.getHeaders()) {
       responseHeaders.putIfAbsent(header.getName(), header.getValue());
@@ -428,7 +485,7 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
     return buildHttp(config);
   }
 
-  private TlsSocketStrategy tlsStrategy() {
+  private DefaultClientTlsStrategy tlsStrategy() {
     return tlsTrust.configured()
         ? new DefaultClientTlsStrategy(tlsTrust.sslContext())
         : DefaultClientTlsStrategy.createDefault();
@@ -438,6 +495,27 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
     return PoolingHttpClientConnectionManagerBuilder.create()
         .setTlsSocketStrategy(tlsStrategy())
         .build();
+  }
+
+  // One pool per replica. The same route planner keys both transports by the approved
+  // socket address AND the original TLS name. No second DNS lookup or automatic redirect.
+  private CloseableHttpAsyncClient buildNegotiatingClient() {
+    var pool = PoolingAsyncClientConnectionManagerBuilder.create()
+        .setTlsStrategy(tlsStrategy())
+        .setDefaultTlsConfig(TlsConfig.custom().setVersionPolicy(HttpVersionPolicy.NEGOTIATE).build())
+        .setDefaultConnectionConfig(defaultConnectionConfig())
+        .setMaxConnTotal(MAX_CONNECTIONS)
+        .setMaxConnPerRoute(MAX_PER_ROUTE)
+        .build();
+    var client = HttpAsyncClients.custom()
+        .setConnectionManager(pool)
+        .setRoutePlanner(new PinnedRoutePlanner(null, false))
+        .disableContentCompression()
+        .disableRedirectHandling()
+        .disableAutomaticRetries()
+        .build();
+    client.start();
+    return client;
   }
 
   private CloseableHttpClient buildDirect() {
@@ -516,8 +594,8 @@ public class ProxiedHttpClientFactory implements AutoCloseable {
   }
 
   private void configureConnectionManager(PoolingHttpClientConnectionManager connectionManager) {
-    connectionManager.setMaxTotal(50);
-    connectionManager.setDefaultMaxPerRoute(20);
+    connectionManager.setMaxTotal(MAX_CONNECTIONS);
+    connectionManager.setDefaultMaxPerRoute(MAX_PER_ROUTE);
     connectionManager.setDefaultConnectionConfig(defaultConnectionConfig());
   }
 

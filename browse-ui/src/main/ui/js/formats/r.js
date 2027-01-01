@@ -1,3 +1,4 @@
+import { urls } from "#ui-shared/urls.js";
 import { usageSnippet } from "../details/pane.js";
 import { currentRepository, repositoryBaseUrl } from "../repositories/list.js";
 import { state } from "../tree/browser.js";
@@ -44,7 +45,7 @@ function rUsageDetail(entry, detail = null) {
   if (String(repo?.type || "").toLowerCase() === "hosted") {
     snippets.push(usageSnippet(
       "Publish",
-      `curl --fail --user '<username>:<token>' -F 'r.asset.pathId=${namespace}' -F 'r.asset=@${filename}' '${window.location.origin}/service/rest/v1/components?repository=${encodeURIComponent(state.repo)}'`,
+      `curl --fail --user '<username>:<token>' -F 'r.asset.pathId=${namespace}' -F 'r.asset=@${filename}' '${urls.absolute("/service/rest/v1/components")}?repository=${encodeURIComponent(state.repo)}'`,
       "The server validates DESCRIPTION and archive limits without executing package code",
     ));
   }

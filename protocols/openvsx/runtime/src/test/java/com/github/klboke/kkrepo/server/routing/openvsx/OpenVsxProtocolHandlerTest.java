@@ -126,6 +126,17 @@ class OpenVsxProtocolHandlerTest {
   }
 
   @Test
+  void linksKeepTheContextPathOfTheApplication() throws Exception {
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED);
+    when(hosted.get(eq(runtime), any(), any(), eq("http://localhost/artifacts/repository"),
+        eq("demo"), eq(false))).thenReturn(RepositoryResponse.noBody(200));
+    RepositoryProtocolRequest request = request(runtime, "GET", "api/acme/demo");
+    ((MockHttpServletRequest) request.servletRequest()).setContextPath("/artifacts");
+
+    assertEquals(200, handler.handle(request).getStatusCode().value());
+  }
+
+  @Test
   void itemsAreResolvedByTheFacetOfTheRepository() throws Exception {
     RepositoryRuntime proxyRuntime = runtime(RepositoryType.PROXY);
     RepositoryRuntime groupRuntime = runtime(RepositoryType.GROUP);

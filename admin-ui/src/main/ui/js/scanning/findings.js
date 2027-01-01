@@ -1,3 +1,4 @@
+import { urls } from "#ui-shared/urls.js";
 import { escapeHtml, lucideIcon } from "../controls/display.js";
 import {
   SECURITY_SCAN_SEVERITY_PRESENTATION,
@@ -36,7 +37,7 @@ function securityScanFindingArtifactBrowseUrl(artifact) {
   if (path) params.set("path", path);
   if (source && source !== repository) params.set("source", source);
   const query = params.toString();
-  return `/browse/#browse/browse:${encodeURIComponent(repository)}${query ? `?${query}` : ""}`;
+  return urls.browse(`#browse/browse:${encodeURIComponent(repository)}${query ? `?${query}` : ""}`);
 }
 
 function securityScanExternalHttpUrl(value) {

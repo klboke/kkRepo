@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.blob;
 
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.core.BlobFileRegion;
 import com.github.klboke.kkrepo.core.BlobStorage;
@@ -221,8 +222,7 @@ public final class TempBlobFiles {
     if (uri == null) {
       return false;
     }
-    String contextPath = request.getContextPath();
-    String prefix = (contextPath == null ? "" : contextPath) + RepositoryUrlPrefix.path(request);
+    String prefix = ApplicationUrls.path(request, RepositoryUrlPrefix.path(request));
     if (!uri.startsWith(prefix)) {
       return false;
     }

@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.security;
 
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.auth.AccessDecision;
 import com.github.klboke.kkrepo.auth.AccessDecisionService;
@@ -741,10 +742,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   }
 
   private String cargoLoginUrl(HttpServletRequest request, String repository) {
-    String contextPath = request.getContextPath();
-    String path = (contextPath == null ? "" : contextPath) + RepositoryUrlPrefix.path(request) + repository + "/me";
-    String baseUrl = forwardedHeaderPolicy.serverBaseUrl(request);
-    return baseUrl.isBlank() ? path : baseUrl + path;
+    return ApplicationUrls.repositoryUrl(request, forwardedHeaderPolicy, repository) + "/me";
   }
 
   private String quoteHeaderValue(String value) {

@@ -1,3 +1,4 @@
+import { urls } from "#ui-shared/urls.js";
 import { repositoryStatus } from "#ui-shared/repository-status.js";
 import { copyRepositoryUrl } from "../controls/clipboard.js";
 import { formatBadge, lucideIcon, repoIcon } from "../controls/icons.js";
@@ -21,8 +22,7 @@ function currentRepository() {
 
 function repositoryBaseUrl(repoName = state.repo) {
   const repository = listState.repositoriesCache.find(repo => repo.name === repoName);
-  const path = repository?.url || `/repository/${encodeURIComponent(repoName)}/`;
-  return new URL(path, window.location.origin).href;
+  return urls.repository(repository);
 }
 
 function dockerRepositoryBaseUrl(repo = currentRepository()) {
@@ -120,12 +120,7 @@ function repositoryClientUrl(repo) {
   if (repo.format === "docker") {
     return dockerRepositoryBaseUrl(repo);
   }
-  const path = repo.url || `/repository/${encodeURIComponent(repo.name)}/`;
-  try {
-    return new URL(path, window.location.origin).href;
-  } catch {
-    return path;
-  }
+  return urls.repository(repo);
 }
 
 function restoreBrowseListLayout() {

@@ -2,7 +2,7 @@ package com.github.klboke.kkrepo.server.browse;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.github.klboke.kkrepo.server.catalog.BrowseAssetVisibility;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.auth.AccessDecision;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
@@ -261,7 +261,7 @@ public class BrowseController {
         "application/json",
         null,
         null,
-        RepositoryUrlPrefix.currentPath() + repo.name() + "/config.json"));
+        ApplicationUrls.repositoryPath(repo.name()) + "/config.json"));
   }
 
   @GetMapping("/{repository}/attributes")

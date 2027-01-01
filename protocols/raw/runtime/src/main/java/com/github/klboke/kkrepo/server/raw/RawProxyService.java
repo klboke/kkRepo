@@ -11,6 +11,7 @@ import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -172,6 +173,17 @@ public class RawProxyService {
     return getAssetFromUrl(
         runtime, path, remoteUrl, runtime.metadataMaxAgeMinutesOrDefault(),
         HttpRemoteFetcher.TimeoutProfile.CONTENT, ComponentBinding.perAsset(), headOnly);
+  }
+
+  /**
+   * Caches a package for the content age and lets the format bind its verified component and
+   * Browse path. Replacing the bytes must not insert a second, raw Browse path for that asset.
+   */
+  public RepositoryResponse getAssetFromUrlHidden(
+      RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
+    return getAssetFromUrl(
+        runtime, path, remoteUrl, runtime.contentMaxAgeMinutesOrDefault(),
+        HttpRemoteFetcher.TimeoutProfile.CONTENT, ComponentBinding.hidden(), "", headOnly);
   }
 
   /**
@@ -412,7 +424,8 @@ public class RawProxyService {
           streaming, fetcher, req, path, runtime,
           !headOnly && cached.isEmpty() && componentBinding.validation() == null
               && req.timeoutProfile() == HttpRemoteFetcher.TimeoutProfile.CONTENT
-              && progressiveArtifact(runtime, path), null, null, result -> {
+              && progressiveArtifact(runtime, path),
+          null, RawAssetWriter.isNugetPackage(runtime, path) ? PackageIntegrity::checkZip : null, result -> {
         int status = result.status();
         if (status == 304 && cached.isPresent()
             && (runtime.format() != RepositoryFormat.NUGET || canRevalidate(runtime, cached, sourceFingerprint))) {
@@ -477,6 +490,11 @@ public class RawProxyService {
         response.withHeader("Content-Disposition", runtime.rawContentDispositionOrDefault().toLowerCase(Locale.ROOT));
       }
       return response;
+    } catch (PackageIntegrity.InvalidPackage invalid) {
+      if (cached.isPresent()) {
+        return reader.serveSnapshot(cached.get(), headOnly, path, runtime.rawContentDispositionOrDefault());
+      }
+      throw new RepositoryExceptions.BadUpstreamException(invalid.getMessage(), invalid);
     } catch (Blocked blocked) {
       return reader.serveSnapshot(cached.orElseThrow(() -> new RepositoryExceptions.NotFoundException(path)),
           headOnly, path, runtime.rawContentDispositionOrDefault());
@@ -495,7 +513,7 @@ public class RawProxyService {
       case APT -> lower.endsWith(".deb");
       case YUM -> lower.endsWith(".rpm");
       case CONDA -> lower.endsWith(".conda") || lower.endsWith(".tar.bz2");
-      case NUGET -> lower.endsWith(".nupkg") || lower.endsWith(".snupkg");
+      case NUGET -> RawAssetWriter.isNugetPackage(runtime, path);
       case RUBYGEMS -> lower.endsWith(".gem");
       // These adapters own archive/signature/identity validation outside this raw call.
       default -> false;

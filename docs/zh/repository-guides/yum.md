@@ -14,6 +14,11 @@ metadata，proxy 缓存上游 RPM repository，group 提供统一的有序 `base
 Remote repository root 应能提供 `repodata/repomd.xml`，不要把 proxy 指向单个 RPM 或 metadata
 文件。
 
+代理仓库对任意层级的 `repodata/` 目录（包括 `repomd.xml`、签名和压缩索引）使用
+`metadataMaxAgeMinutes`，对 RPM 包使用 `contentMaxAgeMinutes`。通过 Group 访问时，
+按实际提供文件的代理成员配置判断。例如，元数据设为 `60`、内容设为 `-1` 时，索引缓存满
+60 分钟后的首次请求会向上游重新验证，RPM 包不会因缓存时间到期而回源。
+
 ## 配置 Yum 或 DNF
 
 创建 `/etc/yum.repos.d/kkrepo.repo`：
