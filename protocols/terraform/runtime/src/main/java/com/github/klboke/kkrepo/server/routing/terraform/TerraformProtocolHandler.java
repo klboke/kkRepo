@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.routing.terraform;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
-import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.LegacyRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
@@ -23,7 +23,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 
 @Component
-public final class TerraformProtocolHandler implements RepositoryProtocolHandler {
+public final class TerraformProtocolHandler implements LegacyRepositoryProtocolHandler {
   private static final List<RepositoryProtocolRoute> ROUTES =
       RepositoryProtocolRoute.forFormat(RepositoryFormat.TERRAFORM, 0);
 

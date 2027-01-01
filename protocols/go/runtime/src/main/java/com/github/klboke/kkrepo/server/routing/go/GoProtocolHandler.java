@@ -4,7 +4,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.server.goartifact.GoGroupService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.goartifact.GoProxyService;
-import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.LegacyRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
@@ -21,7 +21,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 
 @Component
-public final class GoProtocolHandler implements RepositoryProtocolHandler {
+public final class GoProtocolHandler implements LegacyRepositoryProtocolHandler {
   private static final List<RepositoryProtocolRoute> ROUTES =
       RepositoryProtocolRoute.forFormat(RepositoryFormat.GO, 0);
 

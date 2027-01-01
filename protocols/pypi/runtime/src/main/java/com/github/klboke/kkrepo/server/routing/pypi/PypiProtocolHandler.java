@@ -7,7 +7,7 @@ import com.github.klboke.kkrepo.server.http.RepositoryRangeSupport;
 import com.github.klboke.kkrepo.server.pypi.PypiGroupService;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
 import com.github.klboke.kkrepo.server.pypi.PypiProxyService;
-import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.LegacyRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
@@ -37,7 +37,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 /** Package downloads, directory listings and legacy uploads. The simple index has its own controller. */
 @Component
-public final class PypiProtocolHandler implements RepositoryProtocolHandler {
+public final class PypiProtocolHandler implements LegacyRepositoryProtocolHandler {
   private static final List<RepositoryProtocolRoute> ROUTES =
       RepositoryProtocolRoute.forFormat(RepositoryFormat.PYPI, 0);
 

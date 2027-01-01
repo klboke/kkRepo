@@ -7,6 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.server.AdminUiController;
+import com.github.klboke.kkrepo.plugin.api.FormatId;
+import com.github.klboke.kkrepo.plugin.api.RepositoryProtocolHandler;
+import com.github.klboke.kkrepo.plugin.gitlfs.GitLfsProtocolPlugin;
+import com.github.klboke.kkrepo.plugin.loader.LoadedPlugins;
+import com.github.klboke.kkrepo.plugin.loader.PluginLoader;
+import com.github.klboke.kkrepo.plugin.loader.PluginRuntime;
 import com.github.klboke.kkrepo.server.BlobStoreDeletionService;
 import com.github.klboke.kkrepo.server.BlobStoresController;
 import com.github.klboke.kkrepo.server.InternalStatusController;
@@ -80,6 +86,8 @@ import com.github.klboke.kkrepo.server.ohpm.OhpmHostedService;
 import com.github.klboke.kkrepo.server.pub.PubErrorAdvice;
 import com.github.klboke.kkrepo.server.pub.PubHostedService;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
+import com.github.klboke.kkrepo.server.plugin.PluginConfiguration;
+import com.github.klboke.kkrepo.server.plugin.PluginRuntimeHints;
 import com.github.klboke.kkrepo.server.r.RRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.r.RService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
@@ -87,7 +95,9 @@ import com.github.klboke.kkrepo.server.repositories.RepositoriesController;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.routing.RepositoryErrorAdvice;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
-import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.LegacyRepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.PluginProtocolDispatcher;
+import com.github.klboke.kkrepo.server.routing.PluginRepositoryContext;
 import com.github.klboke.kkrepo.server.routing.alpine.AlpineProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.apt.AptProtocolHandler;
@@ -96,7 +106,7 @@ import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conan.ConanProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.docker.DockerRepositoryProtocolHandler;
-import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.gitlfs.ServerGitLfsHostOperations;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
@@ -172,7 +182,7 @@ class RepositoryRoutingArchitectureTest {
   void importsTheServerAndEveryRuntimeFromSeparateBuildOutputs() {
     // Check both reactor class directories and packaged JARs without relying on their filenames.
     var modules = List.of(
-        List.of(KkRepoApplication.class),
+        List.of(KkRepoApplication.class, PluginConfiguration.class, PluginRuntimeHints.class),
         List.of(AdminUiController.class, InternalStatusController.class, UiSettingsController.class,
             VersionUpdateController.class),
         List.of(BlobStoresController.class, BlobStoreDeletionService.class, DownloadOffloadController.class,
@@ -192,12 +202,16 @@ class RepositoryRoutingArchitectureTest {
             NexusAssetManagementService.class),
         List.of(NexusMigrationController.class),
         List.of(RepositoryProtocolController.class, RepositoryProtocolDispatcher.class, RepositoryErrorAdvice.class,
-            RepositoryDispatchPolicy.class, RepositoryRuntime.class, RepositoryProtocolHandler.class,
+            RepositoryDispatchPolicy.class, RepositoryRuntime.class, LegacyRepositoryProtocolHandler.class,
             MigrationSourceMetadata.class, PublicationPoll.class, PackageRepository.class, RepositoryGroupPolicy.class,
             ApiKeyRotatedEvent.class, ConanBearerAuthentication.class, StoredSubjectAuthenticator.class,
             RepositorySessionAuthentication.class, ManagementPermissionCheck.class, OciReadPolicy.class,
             OhpmAuthentication.class, OhpmAuthorization.class, GitLfsAuthorization.class,
-            OhpmLoginTokenPolicy.class, NpmTokenOperations.class),
+            OhpmLoginTokenPolicy.class, NpmTokenOperations.class, PluginProtocolDispatcher.class,
+            PluginRepositoryContext.class),
+        List.of(FormatId.class, RepositoryProtocolHandler.class),
+        List.of(LoadedPlugins.class, PluginLoader.class, PluginRuntime.class),
+        List.of(GitLfsProtocolPlugin.class),
         List.of(SecurityManagementService.class, SecurityAuthenticationService.class,
             SecurityManagementFilter.class, RepositorySecurityFilter.class, NpmTokenService.class,
             NexusSecurityRestController.class, SecuritySessionRuntimeHints.class,
@@ -224,7 +238,7 @@ class RepositoryRoutingArchitectureTest {
         List.of(NugetService.class, NugetProtocolHandler.class),
         List.of(RubygemsService.class, RubygemsProtocolHandler.class),
         List.of(YumService.class, YumProtocolHandler.class),
-        List.of(GitLfsHostedService.class, GitLfsProtocolHandler.class),
+        List.of(GitLfsHostedService.class, ServerGitLfsHostOperations.class),
         List.of(OhpmHostedService.class, OhpmProtocolHandler.class),
         List.of(HelmHostedService.class, HelmProtocolHandler.class, HelmChartUploadProtocolHandler.class),
         List.of(PypiHostedService.class, PypiProtocolHandler.class, PypiErrorAdvice.class,
@@ -307,8 +321,43 @@ class RepositoryRoutingArchitectureTest {
   @Test
   void routeHandlersStayInsideTheRoutingLayer() {
     ArchRule rule = classes()
-        .that().implement(RepositoryProtocolHandler.class)
+        .that().implement(LegacyRepositoryProtocolHandler.class)
         .should().resideInAPackage("..server.routing..");
+
+    rule.check(ALL_PROJECT_CLASSES);
+  }
+
+  @Test
+  void pluginApiStaysFrameworkAgnostic() {
+    ArchRule rule = noClasses()
+        .that().resideInAPackage("com.github.klboke.kkrepo.plugin.api..")
+        .should().dependOnClassesThat().resideInAnyPackage(
+            "org.springframework..",
+            "jakarta.servlet..",
+            "javax.servlet..",
+            "java.sql..",
+            "jakarta.persistence..",
+            "org.quartz..",
+            "com.github.klboke.kkrepo.server..",
+            "com.github.klboke.kkrepo.plugin.loader..");
+
+    rule.check(ALL_PROJECT_CLASSES);
+  }
+
+  @Test
+  void gitLfsProtocolPluginStaysFrameworkAgnostic() {
+    ArchRule rule = noClasses()
+        .that().resideInAnyPackage(
+            "com.github.klboke.kkrepo.plugin.gitlfs..",
+            "com.github.klboke.kkrepo.protocol.gitlfs..")
+        .should().dependOnClassesThat().resideInAnyPackage(
+            "org.springframework..",
+            "jakarta.servlet..",
+            "javax.servlet..",
+            "java.sql..",
+            "com.github.klboke.kkrepo.server..",
+            "com.github.klboke.kkrepo.persistence..",
+            "com.github.klboke.kkrepo.plugin.loader..");
 
     rule.check(ALL_PROJECT_CLASSES);
   }

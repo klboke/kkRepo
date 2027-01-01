@@ -16,6 +16,8 @@ import com.github.klboke.kkrepo.core.blobstore.BlobStoreProvider;
 import com.github.klboke.kkrepo.core.blobstore.BlobStoreTypes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
+import com.github.klboke.kkrepo.plugin.loader.LoadedPlugins;
+import com.github.klboke.kkrepo.plugin.loader.PluginRuntime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +25,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 /** Dispatch behaviour of the pluggable provider registry, independent of any concrete backend. */
 class BlobStorageRegistryProviderTest {
@@ -139,6 +143,138 @@ class BlobStorageRegistryProviderTest {
     verify(storage, timeout(5000)).close();
   }
 
+  @Test
+  void resolvesAProviderContributedByAPluginJar() {
+    RecordingProvider pluginProvider = new RecordingProvider("plugin-store");
+    LoadedPlugins loaded = new LoadedPlugins(
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(pluginProvider),
+        List.of());
+    try (PluginRuntime pluginRuntime = new PluginRuntime(loaded)) {
+      DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+      beans.registerSingleton("pluginRuntime", pluginRuntime);
+      ObjectProvider<PluginRuntime> plugins = beans.getBeanProvider(PluginRuntime.class);
+      BlobStorageRegistry registry = new BlobStorageRegistry(
+          mock(BlobStoreDao.class), List.of(), plugins, false, null, null);
+
+      BlobStorage storage = registry.forRecord(record(9, "plugin-store", "plugin-store"));
+
+      assertSame(storage, registry.forRecord(record(9, "plugin-store", "plugin-store")));
+      assertEquals(1, pluginProvider.created.get());
+      registry.shutdown();
+    }
+  }
+
+  @Test
+  void aPluginProviderCannotReplaceTheBuiltInProviderOfTheSameType() {
+    RecordingProvider builtin = new RecordingProvider("file");
+    RecordingProvider pluginProvider = new RecordingProvider("file");
+    LoadedPlugins loaded = new LoadedPlugins(
+        List.of(), List.of(), List.of(), List.of(),
+        List.of(pluginProvider), List.of());
+    try (PluginRuntime pluginRuntime = new PluginRuntime(loaded)) {
+      DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+      beans.registerSingleton("pluginRuntime", pluginRuntime);
+      IllegalStateException error = assertThrows(IllegalStateException.class,
+          () -> new BlobStorageRegistry(
+              mock(BlobStoreDao.class),
+              List.of(builtin),
+              beans.getBeanProvider(PluginRuntime.class),
+              false,
+              null,
+              null));
+
+      assertTrue(error.getMessage().contains("'file'"), error.getMessage());
+      assertEquals(0, pluginProvider.created.get());
+      assertEquals(0, builtin.created.get());
+    }
+  }
+
+  @Test
+  void aPluginProviderCannotTakeOverTheLegacyRowsABuiltInS3ProviderOwns() {
+    // The real S3 provider claims rows whose type names one of its legacy aliases (oss, aws, ...).
+    AliasedProvider s3 = new AliasedProvider(BlobStoreTypes.S3,
+        Set.of("s3", "aws", "aws-s3", "oss", "oss-native", "oss-sdk", "oss-v2"));
+    RecordingProvider pluginProvider = new RecordingProvider("oss");
+    LoadedPlugins loaded = new LoadedPlugins(
+        List.of(), List.of(), List.of(), List.of(),
+        List.of(pluginProvider), List.of());
+    try (PluginRuntime pluginRuntime = new PluginRuntime(loaded)) {
+      DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+      beans.registerSingleton("pluginRuntime", pluginRuntime);
+
+      IllegalStateException error = assertThrows(IllegalStateException.class,
+          () -> new BlobStorageRegistry(
+              mock(BlobStoreDao.class),
+              List.of(s3),
+              beans.getBeanProvider(PluginRuntime.class),
+              false,
+              null,
+              null));
+
+      assertTrue(error.getMessage().contains("'oss'"), error.getMessage());
+      assertEquals(0, pluginProvider.created.get());
+      assertEquals(0, s3.created.get());
+    }
+  }
+
+  @Test
+  void aPluginProviderMayAddATypeNoBuiltInClaims() {
+    AliasedProvider s3 = new AliasedProvider(BlobStoreTypes.S3,
+        Set.of("s3", "aws", "aws-s3", "oss", "oss-native", "oss-sdk", "oss-v2"));
+    RecordingProvider pluginProvider = new RecordingProvider("plugin-store");
+    LoadedPlugins loaded = new LoadedPlugins(
+        List.of(), List.of(), List.of(), List.of(),
+        List.of(pluginProvider), List.of());
+    try (PluginRuntime pluginRuntime = new PluginRuntime(loaded)) {
+      DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+      beans.registerSingleton("pluginRuntime", pluginRuntime);
+      BlobStorageRegistry registry = new BlobStorageRegistry(
+          mock(BlobStoreDao.class), List.of(s3), beans.getBeanProvider(PluginRuntime.class),
+          false, null, null);
+
+      BlobStorage storage = registry.forRecord(record(9, "plugin-store", "plugin-store"));
+
+      assertEquals(1, pluginProvider.created.get());
+      assertSame(storage, registry.forRecord(record(9, "plugin-store", "plugin-store")));
+      registry.shutdown();
+    }
+  }
+
+  @Test
+  void aLegacyRowIdentifiedByItsEngineKeepsItsBuiltInProviderWhateverThePluginTypes() {
+    // A row with type=archive and engine=oss has always resolved to the built-in S3 provider
+    // through its legacy engine attribute. Registering an extension with the canonical type
+    // "archive" passes the registration check (no built-in claims a synthetic archive row with an
+    // empty engine) but must not re-own the persisted row: resolving the actual descriptor still
+    // consults every built-in provider before any plugin provider.
+    AliasedProvider s3 = new AliasedProvider(BlobStoreTypes.S3,
+        Set.of("s3", "aws", "aws-s3", "oss", "oss-native", "oss-sdk", "oss-v2"));
+    RecordingProvider pluginProvider = new RecordingProvider("archive");
+    LoadedPlugins loaded = new LoadedPlugins(
+        List.of(), List.of(), List.of(), List.of(),
+        List.of(pluginProvider), List.of());
+    try (PluginRuntime pluginRuntime = new PluginRuntime(loaded)) {
+      DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+      beans.registerSingleton("pluginRuntime", pluginRuntime);
+      BlobStorageRegistry registry = new BlobStorageRegistry(
+          mock(BlobStoreDao.class), List.of(s3), beans.getBeanProvider(PluginRuntime.class),
+          false, null, null);
+
+      registry.forRecord(legacyRecord(7, "oss-store", "archive", Map.of("engine", "oss")));
+      // A fresh row of the extension's canonical type, without a legacy engine, goes to the plugin.
+      BlobStorage storage = registry.forRecord(legacyRecord(8, "archive-store", "archive", Map.of()));
+
+      assertEquals(1, s3.created.get());
+      assertEquals(1, pluginProvider.created.get());
+      assertSame(storage, registry.forRecord(legacyRecord(8, "archive-store", "archive", Map.of())));
+      registry.shutdown();
+    }
+  }
+
   private static BlobStorageRegistry registry(BlobStoreDao dao, List<BlobStoreProvider> providers) {
     return new BlobStorageRegistry(dao, providers, false, null, null);
   }
@@ -147,9 +283,15 @@ class BlobStorageRegistryProviderTest {
     return new BlobStoreRecord(id, name, type, "https://example.invalid", "", "bucket", "", Map.of());
   }
 
-  private static final class RecordingProvider implements BlobStoreProvider {
+  private static BlobStoreRecord legacyRecord(
+      long id, String name, String type, Map<String, Object> attributes) {
+    return new BlobStoreRecord(id, name, type, "https://example.invalid", "", "bucket", "",
+        Map.copyOf(attributes));
+  }
+
+  private static class RecordingProvider implements BlobStoreProvider {
     private final String type;
-    private final AtomicInteger created = new AtomicInteger();
+    final AtomicInteger created = new AtomicInteger();
     private final List<Long> invalidated = new ArrayList<>();
     private String signature = "signature";
     private Set<Long> stale = Set.of();
@@ -187,6 +329,22 @@ class BlobStorageRegistryProviderTest {
     @Override
     public void invalidate(long storeId) {
       invalidated.add(storeId);
+    }
+  }
+
+  /** Mimics the real S3 provider, which claims rows naming one of its legacy aliases. */
+  private static final class AliasedProvider extends RecordingProvider {
+    private final Set<String> aliases;
+
+    private AliasedProvider(String type, Set<String> aliases) {
+      super(type);
+      this.aliases = Set.copyOf(aliases);
+    }
+
+    @Override
+    public boolean supports(BlobStoreDescriptor descriptor) {
+      return aliases.contains(descriptor.normalizedType())
+          || aliases.contains(descriptor.normalizedEngine());
     }
   }
 }

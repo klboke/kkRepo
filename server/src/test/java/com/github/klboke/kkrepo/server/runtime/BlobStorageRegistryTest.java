@@ -506,11 +506,9 @@ class BlobStorageRegistryTest {
       BlobStoreDao dao,
       S3BlobStorageFactory s3, FileBlobStorageFactory files, S3StorageProperties defaults,
       boolean enabled, CatalogCacheBroadcaster broadcaster) {
-    var beans = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
-    if (broadcaster != null) beans.registerSingleton("broadcaster", broadcaster);
     return new BlobStorageRegistry(dao,
         List.of(new S3BlobStoreProvider(s3, defaults), new FileBlobStoreProvider(files)),
-        enabled, beans.getBeanProvider(CatalogCacheBroadcaster.class), null);
+        enabled, broadcaster, null);
   }
 
   private static BlobStorageRegistry registry(InMemoryBlobStoreDao dao) {
